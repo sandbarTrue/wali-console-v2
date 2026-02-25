@@ -43,14 +43,21 @@ export function GatewayProvider({ children, url, token }: GatewayProviderProps) 
   const [health, setHealth] = useState<HealthSnapshot | null>(null);
 
   useEffect(() => {
-    // Get URL params or use props or defaults
+    // Get URL params or use props
     const urlParams = getUrlParams();
-    const finalUrl = urlParams.gatewayUrl || url || process.env.NEXT_PUBLIC_GATEWAY_URL || 'ws://127.0.0.1:18789';
-    const finalToken = urlParams.token || token || process.env.NEXT_PUBLIC_GATEWAY_TOKEN || 'my-secret-token-123';
+    const finalUrl = urlParams.gatewayUrl || url || process.env.NEXT_PUBLIC_GATEWAY_URL;
+    const finalToken = urlParams.token || token || process.env.NEXT_PUBLIC_GATEWAY_TOKEN;
+
+    // Only connect if explicitly configured (URL param or env var)
+    // Don't auto-connect to localhost — breaks remote deployments
+    if (!finalUrl) {
+      setState('disconnected');
+      return;
+    }
 
     const options: GatewayClientOptions = {
       url: finalUrl,
-      token: finalToken,
+      token: finalToken || 'my-secret-token-123',
     };
 
     const gwClient = new GatewayClient(options);
