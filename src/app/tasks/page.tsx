@@ -32,8 +32,9 @@ function statusLabel(s: string): { text: string; color: string; bg: string } {
     case 'notified': return { text: '已完成', color: 'text-green-400', bg: 'bg-green-500/15 border-green-500/30' };
     case 'blocked': return { text: '已阻塞', color: 'text-orange-400', bg: 'bg-orange-500/15 border-orange-500/30' };
     case 'paused': return { text: '暂停', color: 'text-yellow-400', bg: 'bg-yellow-500/15 border-yellow-500/30' };
-    case 'cancelled': return { text: '已终止', color: 'text-gray-400', bg: 'bg-gray-500/15 border-gray-500/30' };
-    case 'proposed': return { text: '已提案', color: 'text-gray-400', bg: 'bg-gray-500/15 border-gray-500/30' };
+    case 'cancelled':
+    case 'terminated': return { text: '已终止', color: 'text-gray-400', bg: 'bg-gray-500/15 border-gray-500/30' };
+    case 'proposed': return { text: '已提案', color: 'text-purple-400', bg: 'bg-purple-500/15 border-purple-500/30' };
     case 'pending_approval': return { text: '待审批', color: 'text-yellow-400', bg: 'bg-yellow-500/15 border-yellow-500/30' };
     case 'pending_final_review': return { text: '待最终确认', color: 'text-yellow-400', bg: 'bg-yellow-500/15 border-yellow-500/30' };
     case 'verifying': return { text: '验收中', color: 'text-blue-400', bg: 'bg-blue-500/15 border-blue-500/30' };
@@ -447,7 +448,9 @@ export default function TasksPage() {
   const successExecs = activeExecDetails.filter(e => e.status === 'success').length;
   const totalCost = execDetails.reduce((sum, e) => sum + (e.cost_usd || 0), 0);
   const totalDuration = execDetails.reduce((sum, e) => sum + (e.duration_ms || 0), 0);
-  const cancelledCount = tasks.filter(t => t.status === 'cancelled').length;
+  const cancelledCount = tasks.filter(t => t.status === 'cancelled' || t.status === 'terminated').length;
+  const proposedCount = tasks.filter(t => t.status === 'proposed').length;
+  const pendingCount = tasks.filter(t => t.status === 'pending_approval').length;
 
   if (loading && !stats) {
     return (
@@ -466,7 +469,7 @@ export default function TasksPage() {
       <div>
         <h1 className="text-2xl font-bold text-white">📋 任务看板</h1>
         <p className="text-sm text-[#8b949e] mt-1">
-          {tasksResult ? `${tasksResult.active || 0} 个进行中 · ${tasksResult.completed || 0} 个已完成${cancelledCount > 0 ? ` · ${cancelledCount} 个已终止` : ''} · 共 ${tasksResult.total || tasks.length} 个任务` : '加载中...'}
+          {tasksResult ? `${tasksResult.active || 0} 个进行中 · ${proposedCount > 0 ? `${proposedCount} 个已提案 · ` : ''}${pendingCount > 0 ? `${pendingCount} 个待审批 · ` : ''}${tasksResult.completed || 0} 个已完成${cancelledCount > 0 ? ` · ${cancelledCount} 个已终止` : ''} · 共 ${tasksResult.total || tasks.length} 个任务` : '加载中...'}
         </p>
       </div>
 
@@ -484,7 +487,7 @@ export default function TasksPage() {
               'pending_approval': 2, 'pending_final_review': 2, 'proposed': 2,
               'verify_failed': 3,
               'done': 4, 'completed': 4, 'verified': 4, 'notified': 4,
-              'cancelled': 5,
+              'cancelled': 5, 'terminated': 5,
               'blocked': 2, 'paused': 2,
             };
             const sorted = [...tasks].sort((a, b) => {
