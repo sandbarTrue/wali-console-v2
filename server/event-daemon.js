@@ -1,0 +1,1039 @@
+#!/usr/bin/env node
+/**
+ * event-daemon.js - 事件驱动任务管道
+ *
+ * 功能：
+ * - 文件监听：监听 /tmp/task-done-*.json 文件创建
+ * - Screen 监控：30 秒轮询检测 session 异常退出
+ * - HTTP 端点：接收内部推送事件（端口 3850）
+ * - 事件处理：触发 update-task.sh / refresh-stats.sh / notify.sh
+ * - 调度集成：与 scheduler.js 联动处理 execution 完成
+ * - Proposal 确认：提供 /approve 和 /reject 端点
+ *
+ * 数据结构（v2）:
+ * - task.executions: 执行记录列表（调度单元）
+ * - execution.steps: 具体步骤列表（展示用，不调度）
+ */
+
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const { execFile, execSync } = require('child_process');
+
+// 引入调度器
+let scheduler = null;
+try {
+  scheduler = require('./scripts/scheduler.js');
+  console.log('[startup] Scheduler module loaded');
+} catch (e) {
+  console.error('[startup] Failed to load scheduler module:', e.message);
+}
+
+const PORT = 3850;
+const TMP_DIR = '/tmp';
+const ARCHIVE_DIR = '/tmp/event-archive';
+const TASK_DONE_PATTERN = /^task-done-.*\.json$/;
+const EVENT_LOG = '/tmp/event-daemon-events.jsonl';
+const DEADLETTER_LOG = '/tmp/event-daemon-deadletter.jsonl';
+const SCRIPTS_DIR = path.join(__dirname, 'scripts');
+const BACKEND_WEBHOOK = 'https://open.feishu.cn/open-apis/bot/v2/hook/2a1cf352-50ab-49a4-a650-512d815096cf';
+
+// Daemon 状态
+const state = {
+  startTime: Date.now(),
+  eventCount: 0,
+  lastEventTime: null,
+  events: [],  // 最近 50 个事件
+  opusExecutions: new Map(), // Opus 执行追踪: exec_id -> { task_id, start_time }
+};
+
+// 文件去重（debounce 3 秒）
+const recentlyProcessed = new Set();
+
+function isRecentlyProcessed(filename) {
+  if (recentlyProcessed.has(filename)) return true;
+  recentlyProcessed.add(filename);
+  setTimeout(() => recentlyProcessed.delete(filename), 3000);
+  return false;
+}
+
+// 事件日志
+function logEvent(event) {
+  state.eventCount++;
+  state.lastEventTime = new Date().toISOString();
+  state.events.unshift(event);
+  if (state.events.length > 50) state.events.pop();
+
+  // 写入 JSONL
+  try {
+    fs.appendFileSync(EVENT_LOG, JSON.stringify(event) + '\n');
+  } catch (e) {
+    console.error('[log] Failed to write event log:', e.message);
+  }
+}
+
+// 死信队列
+function appendDeadletter(entry) {
+  try {
+    fs.appendFileSync(DEADLETTER_LOG, JSON.stringify(entry) + '\n');
+  } catch (e) {
+    console.error('[deadletter] Failed to write:', e.message);
+  }
+}
+
+// ========== Opus 执行记录 ==========
+function startOpusExecution(taskId, execId) {
+  state.opusExecutions.set(execId, {
+    task_id: taskId,
+    start_time: Date.now()
+  });
+  console.log('[opus] Started execution:', execId, 'for task:', taskId);
+}
+
+function completeOpusExecution(execId, success, result) {
+  const execInfo = state.opusExecutions.get(execId);
+  if (!execInfo) {
+    console.log('[opus] No execution info for:', execId);
+    return;
+  }
+
+  const durationMs = Date.now() - execInfo.start_time;
+  const doneData = {
+    type: 'result',
+    subtype: success ? 'success' : 'error',
+    task_id: execInfo.task_id,
+    exec_id: execId,
+    executor: 'opus',
+    model: 'claude-opus-4-6',
+    session_name: 'direct-' + execId,
+    duration_ms: durationMs,
+    num_turns: result?.turns || 0,
+    total_cost_usd: result?.cost_usd || 0,
+    result: result?.summary || (success ? 'Opus execution completed' : 'Opus execution failed'),
+    is_error: !success,
+    timestamp: new Date().toISOString()
+  };
+
+  const donePath = path.join(TMP_DIR, 'task-done-direct-' + execId + '.json');
+  try {
+    fs.writeFileSync(donePath, JSON.stringify(doneData, null, 2));
+    console.log('[opus] Wrote task-done JSON:', donePath);
+  } catch (e) {
+    console.error('[opus] Failed to write task-done JSON:', e.message);
+  }
+
+  state.opusExecutions.delete(execId);
+}
+
+// 发送飞书卡片通知到后端管理群
+function sendWebhookCard(title, template, fields) {
+  var elements = [];
+  for (var i = 0; i < fields.length; i++) {
+    elements.push({
+      tag: 'div',
+      text: { tag: 'lark_md', content: fields[i] }
+    });
+  }
+  var payload = JSON.stringify({
+    msg_type: 'interactive',
+    card: {
+      header: { title: { tag: 'plain_text', content: title }, template: template },
+      elements: elements
+    }
+  });
+
+  var req = require('http');
+  var url = new URL(BACKEND_WEBHOOK);
+  var options = {
+    hostname: url.hostname,
+    port: 443,
+    path: url.pathname,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) }
+  };
+  var https = require('https');
+  var request = https.request(options, function(res) {
+    var body = '';
+    res.on('data', function(chunk) { body += chunk; });
+    res.on('end', function() {
+      console.log('[webhook] Card sent (' + res.statusCode + '): ' + title);
+    });
+  });
+  request.on('error', function(e) {
+    console.error('[webhook] Failed to send card:', e.message);
+  });
+  request.write(payload);
+  request.end();
+}
+
+// 格式化耗时
+function formatDuration(ms) {
+  if (!ms) return 'N/A';
+  var sec = Math.floor(ms / 1000);
+  if (sec < 60) return sec + '秒';
+  var min = Math.floor(sec / 60);
+  sec = sec % 60;
+  if (min < 60) return min + '分' + sec + '秒';
+  var hr = Math.floor(min / 60);
+  min = min % 60;
+  return hr + '时' + min + '分';
+}
+
+// 执行脚本
+function execScript(scriptName, args) {
+  return new Promise((resolve) => {
+    const scriptPath = path.join(SCRIPTS_DIR, scriptName);
+    execFile('bash', [scriptPath].concat(args || []), { timeout: 30000 }, (err, stdout, stderr) => {
+      if (err) {
+        console.error('[action] ' + scriptName + ' failed:', err.message);
+        appendDeadletter({
+          script: scriptName,
+          args: args,
+          error: err.message,
+          time: new Date().toISOString(),
+        });
+        resolve(false);
+      } else {
+        console.log('[action] ' + scriptName + ' OK');
+        if (stdout) console.log('[action] stdout: ' + stdout.trim());
+        resolve(true);
+      }
+    });
+  });
+}
+
+// 从 task-done JSON 提取结果数据
+function extractResultData(data) {
+  const result = {
+    duration_ms: data.duration_ms || data.duration,
+    cost_usd: data.cost_usd || data.cost,
+    turns: data.turns,
+    exit_code: data.exit_code,
+    error: data.error || data.payload?.error,
+    steps: []
+  };
+
+  // 尝试从 result 字段解析步骤
+  if (data.result && typeof data.result === 'string') {
+    // 解析 result 中的文件列表（如果有）
+    try {
+      const lines = data.result.split('\n');
+      for (const line of lines) {
+        if (line.includes('created') || line.includes('modified') || line.includes('✓')) {
+          result.steps.push({
+            name: line.trim(),
+            state: 'completed'
+          });
+        }
+      }
+    } catch (e) {
+      // 忽略解析错误
+    }
+  }
+
+  // 如果 payload 中有 steps
+  if (data.payload && data.payload.steps) {
+    result.steps = data.payload.steps;
+  }
+
+  return result;
+}
+
+// 事件处理
+async function handleEvent(event) {
+  console.log('[event] ' + event.type + ' from ' + event.source + ': ' + (event.task_id || event.session || '-'));
+
+  logEvent(event);
+
+  var actions = [];
+
+  if (event.type === 'task_completed') {
+    // 任务显示名（从 payload 取，最准确）
+    var displayName = (event.payload && event.payload.task_title) || event.task_id || event.session || '未知任务';
+
+    // 调度器处理：从 session 匹配到 execution 并更新状态
+    if (scheduler && event.session) {
+      var taskExec = scheduler.findTaskBySession(event.session);
+      if (taskExec) {
+        console.log('[scheduler] Found execution for session:', event.session, '->', taskExec.taskId + '/' + taskExec.executionId);
+
+        // 提取结果数据
+        var resultData = extractResultData(event.payload || {});
+
+        var result = scheduler.handleExecutionComplete(taskExec.taskId, taskExec.executionId, true, resultData);
+        console.log('[scheduler] handleExecutionComplete result:', result);
+      }
+    }
+
+    // 1. 更新 TASK.md（只在有有效 task_id 时）
+    if (event.task_id) {
+      actions.push(execScript('update-task.sh', [event.task_id, 'done']));
+    }
+    // 2. 刷新 collector
+    actions.push(execScript('refresh-stats.sh'));
+    // 3. 飞书卡片通知到后端管理群
+    var p = event.payload || {};
+    var cardFields = [
+      '**任务名称：** ' + displayName,
+    ];
+    // 只显示有值的字段
+    var metaLine = '**来源：** ' + event.source;
+    if (p.duration_ms) metaLine += '  |  **耗时：** ' + formatDuration(p.duration_ms);
+    if (p.cost_usd) metaLine += '  |  **费用：** $' + Number(p.cost_usd).toFixed(2);
+    if (p.turns) metaLine += '  |  **轮次：** ' + p.turns;
+    cardFields.push(metaLine);
+    if (p.project) {
+      var projName = p.project.split('/').pop();
+      cardFields.push('**项目：** `' + projName + '`' + (event.session ? '  |  **Session：** `' + event.session + '`' : ''));
+    }
+    // 解析结果：把 Conductor Report 和正文分开
+    if (p.result && typeof p.result === 'string') {
+      // 提取正文（Conductor Report 之前的部分）
+      var resultText = p.result;
+      var conductorIdx = resultText.indexOf('[Conductor Report]');
+      var summary = conductorIdx > 0 ? resultText.substring(0, conductorIdx).trim() : resultText;
+      // 只保留前 3 行作为摘要
+      var summaryLines = summary.split('\n').filter(function(l) { return l.trim(); }).slice(0, 3);
+      if (summaryLines.length > 0) {
+        cardFields.push('**做了什么：**\n' + summaryLines.join('\n'));
+      }
+
+      // 解析 Conductor Report
+      if (conductorIdx >= 0) {
+        var reportText = resultText.substring(conductorIdx);
+        var rounds = (reportText.match(/rounds:\s*(\d+)/) || [])[1] || '?';
+        var gate = (reportText.match(/gate:\s*(\w+)/) || [])[1] || '?';
+        var filesMatch = reportText.match(/Files modified:\s*(.+)/);
+        var fileCount = filesMatch ? filesMatch[1].split(',').length : 0;
+        // Skills 中文翻译
+        var skillNames = {
+          'systematic-debugging': '系统化调试',
+          'verification-before-completion': '完成前验证',
+          'test-driven-development': '测试驱动开发',
+          'writing-plans': '方案规划',
+          'executing-plans': '方案执行',
+          'subagent-driven-development': '子agent协作',
+          'brainstorming': '头脑风暴',
+          'code-reviewer': '代码审查',
+          'eval-code-quality': '代码质量评估',
+          'eval-ui-ux': 'UI/UX评估',
+          'eval-integration': '集成测试评估',
+          'eval-business-logic': '业务逻辑评估',
+          'root-cause-tracing': '根因追踪',
+          'defense-in-depth': '纵深防御',
+          'conductor-orchestrator': '编排调度',
+          'parallel-dispatch': '并行执行',
+          'when-stuck': '卡住时决策',
+          'finishing-a-development-branch': '分支收尾',
+        };
+        var skillsMatch = reportText.match(/Skills used:\s*(.+)/);
+        var skillsLine = '';
+        if (skillsMatch) {
+          var skills = skillsMatch[1].split(/[,，]/).map(function(s) { return s.trim(); });
+          var translated = skills.map(function(s) { var cn = skillNames[s]; return cn ? cn + '(' + s + ')' : s; });
+          skillsLine = translated.join('、');
+        }
+        cardFields.push('🎯 **质量检查：** ' + (gate === 'PASS' ? '✅ 通过' : '❌ 未通过') +
+          '  |  **评估轮次：** ' + rounds + ' 轮' +
+          (fileCount > 0 ? '  |  **修改文件：** ' + fileCount + ' 个' : ''));
+        if (skillsLine) {
+          cardFields.push('🧠 **使用的 Skills：** ' + skillsLine);
+        }
+      } else {
+        cardFields.push('⚠️ **Conductor：** 未检测到使用');
+      }
+    } else {
+      cardFields.push('⚠️ **Conductor：** 未检测到使用');
+    }
+    sendWebhookCard('✅ 任务完成: ' + displayName, 'green', cardFields);
+    // 4. 唤醒 CEO main session（立即触发验收 + 下一任务）
+    actions.push(execScript('wake-ceo.sh', [
+      event.task_id || event.session || 'unknown',
+      'completed',
+      displayName + ' (' + event.source + ')'
+    ]));
+    // 记录 Opus 执行开始（用于验收）
+    var opusExecId = (event.task_id || event.session || 'unknown') + '-verify-' + Date.now();
+    startOpusExecution(event.task_id || event.session || 'unknown', opusExecId);
+  }
+
+  if (event.type === 'task_failed') {
+    // 任务显示名
+    var displayName = (event.payload && event.payload.task_title) || event.task_id || event.session || '未知任务';
+
+    // 调度器处理：从 session 匹配到 execution 并更新状态
+    if (scheduler && event.session) {
+      var taskExec = scheduler.findTaskBySession(event.session);
+      if (taskExec) {
+        console.log('[scheduler] Found execution for session (failed):', event.session, '->', taskExec.taskId + '/' + taskExec.executionId);
+
+        var resultData = extractResultData(event.payload || {});
+
+        var result = scheduler.handleExecutionComplete(taskExec.taskId, taskExec.executionId, false, resultData);
+        console.log('[scheduler] handleExecutionComplete result:', result);
+      }
+    }
+
+    var errorStr = (event.payload && event.payload.error) || (event.payload && event.payload.result) || 'unknown';
+    if (typeof errorStr === 'string' && errorStr.length > 300) errorStr = errorStr.substring(0, 300) + '...';
+    // 飞书卡片通知
+    var p = event.payload || {};
+    var failFields = [
+      '**任务名称：** ' + displayName,
+    ];
+    var failMeta = '**来源：** ' + event.source;
+    if (p.duration_ms) failMeta += '  |  **耗时：** ' + formatDuration(p.duration_ms);
+    if (p.cost_usd) failMeta += '  |  **费用：** $' + Number(p.cost_usd).toFixed(2);
+    if (p.turns) failMeta += '  |  **轮次：** ' + p.turns;
+    failFields.push(failMeta);
+    if (p.project) {
+      var projName = p.project.split('/').pop();
+      failFields.push('**项目：** `' + projName + '`' + (event.session ? '  |  **Session：** `' + event.session + '`' : ''));
+    }
+    if (errorStr && errorStr !== 'unknown') failFields.push('**错误信息：**\n' + errorStr);
+    sendWebhookCard('❌ 任务失败: ' + displayName, 'red', failFields);
+    actions.push(execScript('refresh-stats.sh'));
+    // 唤醒 CEO 处理失败
+    actions.push(execScript('wake-ceo.sh', [
+      event.task_id || event.session || 'unknown',
+      'failed',
+      '❌ ' + displayName + ' 失败: ' + errorStr
+    ]));
+    // 记录 Opus 执行开始（用于处理失败）
+    var opusExecId = (event.task_id || event.session || 'unknown') + '-handle-fail-' + Date.now();
+    startOpusExecution(event.task_id || event.session || 'unknown', opusExecId);
+  }
+
+  if (event.type === 'analysis_done') {
+    actions.push(execScript('refresh-stats.sh'));
+    // PainRadar 已发飞书 webhook，但仍需唤醒 CEO 验收
+    actions.push(execScript('wake-ceo.sh', [
+      'painradar-analysis',
+      'completed',
+      'PainRadar 分析完成: ' + (event.payload && event.payload.count || '?') + ' 个商机 (crawl_id=' + (event.payload && event.payload.crawlId || '?') + ')'
+    ]));
+  }
+
+  if (event.type === 'screen_exit') {
+    actions.push(execScript('notify.sh', ['--dm', '⚠️ Screen 异常退出: ' + event.session]));
+  }
+
+  // 并行执行所有动作
+  await Promise.allSettled(actions);
+}
+
+// 从 session 名解析 task_id
+function parseTaskIdFromSession(session) {
+  if (!session) return null;
+  // 格式 1: direct-1771987781 → 纯时间戳（10+位数字），无法提取 task_id
+  if (/^direct-\d{8,}$/.test(session)) return null;
+  // 格式 2: painradar-batch-0219-xxx → 取到 MMDD 部分
+  var match = session.match(/^([a-z][a-z0-9-]*-(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01]))/);
+  if (match) return match[1];
+  // 格式 3: 其他有意义的名字，原样返回
+  return session;
+}
+
+// 处理 task-done 文件
+async function processTaskDoneFile(filepath) {
+  var filename = path.basename(filepath);
+
+  if (isRecentlyProcessed(filename)) {
+    console.log('[watch] Skipping duplicate: ' + filename);
+    return;
+  }
+
+  console.log('[watch] Processing: ' + filename);
+
+  try {
+    var content = fs.readFileSync(filepath, 'utf-8');
+    var data = JSON.parse(content);
+
+    // 提取 task_id（优先级：JSON 显式字段 > task 字段 > session 名解析）
+    var taskId = data.task_id || parseTaskIdFromSession(data.session);
+    // 任务显示名（优先级：task_title > task 字段 > task_id > session 名 > project 名）
+    var projectName = data.project ? data.project.split('/').pop() : '';
+    var taskDisplayName = data.task_title || data.task || taskId || data.session || projectName || '未知任务';
+
+    // 判断成功/失败（兼容多种字段和格式）
+    var isSuccess = data.status === 'success' || data.status === 'complete' || data.status === 'completed' || data.status === 'done'
+                    || data.subtype === 'success' || data.exit_code === 0;
+    var isError = data.status === 'error' || data.status === 'failed' || data.subtype === 'error' || data.is_error === true;
+    // 如果明确标记为错误则失败，否则按成功判断
+    var eventType = isError ? 'task_failed' : (isSuccess ? 'task_completed' : 'task_failed');
+
+    // 构建事件
+    var event = {
+      type: eventType,
+      source: data.type || 'subagent',
+      task_id: taskId,
+      session: data.session,
+      timestamp: data.timestamp || new Date().toISOString(),
+      payload: {
+        task_title: taskDisplayName,
+        exit_code: data.exit_code,
+        project: data.project,
+        duration: data.duration,
+        duration_ms: data.duration_ms,
+        cost_usd: data.total_cost_usd || data.cost_usd,
+        turns: data.num_turns || data.turns,
+        steps: data.steps,
+        error: data.error,
+        result: data.result
+      },
+    };
+
+    await handleEvent(event);
+
+    // 移动到归档目录
+    if (!fs.existsSync(ARCHIVE_DIR)) {
+      fs.mkdirSync(ARCHIVE_DIR, { recursive: true });
+    }
+    var archivePath = path.join(ARCHIVE_DIR, filename);
+    fs.renameSync(filepath, archivePath);
+    console.log('[watch] Archived: ' + filename);
+
+  } catch (e) {
+    console.error('[watch] Error processing ' + filename + ':', e.message);
+    appendDeadletter({
+      file: filename,
+      error: e.message,
+      time: new Date().toISOString(),
+    });
+  }
+}
+
+// 扫描积压文件
+async function scanBacklog() {
+  console.log('[startup] Scanning for backlog files...');
+  try {
+    var files = fs.readdirSync(TMP_DIR)
+      .filter(function(f) { return TASK_DONE_PATTERN.test(f); })
+      .map(function(f) { return path.join(TMP_DIR, f); });
+
+    if (files.length === 0) {
+      console.log('[startup] No backlog files found');
+      return;
+    }
+
+    console.log('[startup] Found ' + files.length + ' backlog files');
+    for (var i = 0; i < files.length; i++) {
+      await processTaskDoneFile(files[i]);
+    }
+  } catch (e) {
+    console.error('[startup] Error scanning backlog:', e.message);
+  }
+}
+
+// Screen 监控
+var lastSessions = new Set();
+
+function parseScreenList(output) {
+  var sessions = new Set();
+  var lines = output.split('\n');
+  for (var i = 0; i < lines.length; i++) {
+    var line = lines[i];
+    var match = line.match(/^\s*\d+\.\s*(\S+)/);
+    if (match) {
+      sessions.add(match[1]);
+    }
+  }
+  return sessions;
+}
+
+// 检查事件日志中是否有某 session 的完成/失败记录
+function hasEventForSession(session) {
+  // 1. 先检查内存中的最近 50 事件（最快）
+  var memMatch = state.events.some(function(e) {
+    return (e.type === 'task_completed' || e.type === 'task_failed') &&
+      (e.session === session || (e.task_id && session.includes(e.task_id)));
+  });
+  if (memMatch) return true;
+
+  // 2. 再检查持久化事件日志（兜底）
+  try {
+    if (fs.existsSync(EVENT_LOG)) {
+      var lines = fs.readFileSync(EVENT_LOG, 'utf-8').split('\n').filter(Boolean);
+      // 只查最近 200 条，避免大文件性能问题
+      var recent = lines.slice(-200);
+      return recent.some(function(line) {
+        try {
+          var e = JSON.parse(line);
+          return (e.type === 'task_completed' || e.type === 'task_failed') &&
+            (e.session === session || (e.task_id && session.includes(e.task_id)));
+        } catch (e2) { return false; }
+      });
+    }
+  } catch (e) {
+    console.error('[screen] Error reading event log:', e.message);
+  }
+  return false;
+}
+
+// 获取任务的 executions（向后兼容 phases）
+function getExecutions(task) {
+  return task.executions || task.phases || [];
+}
+
+async function checkScreenSessions() {
+  try {
+    var output = execSync('screen -ls 2>/dev/null || echo ""', { encoding: 'utf-8' });
+    var currentSessions = parseScreenList(output);
+
+    // 检测消失的 session
+    var disappeared = [];
+    lastSessions.forEach(function(session) {
+      if (!currentSessions.has(session)) {
+        disappeared.push(session);
+      }
+    });
+
+    if (disappeared.length > 0) {
+      // 延迟 15 秒再检查（避免 task-done 归档时序竞争）
+      setTimeout(async function() {
+        for (var i = 0; i < disappeared.length; i++) {
+          var session = disappeared[i];
+          console.log('[screen] Session disappeared (delayed check): ' + session);
+
+          // 检查 1: 事件日志（最可靠的证据，不受文件竞争影响）
+          if (hasEventForSession(session)) {
+            console.log('[screen] ' + session + ' has event record, skipping alert');
+            continue;
+          }
+
+          // 检查 2: task-done 文件（原始 + 归档目录）
+          var escapedSession = session.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          var pattern = new RegExp('task-done-.*' + escapedSession + '.*\\.json$');
+          var tmpFiles = fs.readdirSync(TMP_DIR).filter(function(f) { return pattern.test(f); });
+          var archiveFiles = fs.existsSync(ARCHIVE_DIR)
+            ? fs.readdirSync(ARCHIVE_DIR).filter(function(f) { return pattern.test(f); })
+            : [];
+
+          // 检查 3: 死信队列中有这个 session 的处理记录（说明文件曾存在并被处理过）
+          var inDeadletter = false;
+          try {
+            if (fs.existsSync(DEADLETTER_LOG)) {
+              var dlContent = fs.readFileSync(DEADLETTER_LOG, 'utf-8');
+              inDeadletter = dlContent.includes(session);
+            }
+          } catch (e) { /* ignore */ }
+
+          // 检查 4: openspec-bg 日志
+          var logFile = '/tmp/openspec-bg-logs/' + session + '.log';
+          var hasLog = fs.existsSync(logFile);
+          var logContent = hasLog ? fs.readFileSync(logFile, 'utf-8').slice(-500) : '';
+          var normalExit = logContent.includes('exit code: 0') || logContent.includes('"subtype":"success"');
+
+          var isNormalExit = tmpFiles.length > 0 || archiveFiles.length > 0 || inDeadletter || normalExit;
+
+          if (!isNormalExit) {
+            console.log('[screen] ' + session + ' — no evidence of normal exit, alerting');
+
+            // 检查 scheduler 是否有这个 session 对应的 execution
+            if (scheduler) {
+              var taskExec = scheduler.findTaskBySession(session);
+              if (taskExec && taskExec.execution) {
+                // 触发超时降级
+                scheduler.onExecutionTimeout(taskExec.execution);
+              }
+            }
+
+            await handleEvent({
+              type: 'screen_exit',
+              source: 'screen-monitor',
+              session: session,
+              timestamp: new Date().toISOString(),
+            });
+          } else {
+            var reason = tmpFiles.length > 0 ? 'task-done in /tmp' :
+              archiveFiles.length > 0 ? 'task-done in archive' :
+              inDeadletter ? 'found in deadletter (was processed)' :
+              'log shows normal exit';
+            console.log('[screen] ' + session + ' exited normally (' + reason + '), skipping alert');
+          }
+        }
+      }, 15000); // 15 秒延迟
+    }
+
+    lastSessions = currentSessions;
+  } catch (e) {
+    console.error('[screen] Error checking sessions:', e.message);
+  }
+}
+
+// 文件监听
+var watchInterval = null;
+
+function startFileWatcher() {
+  // fs.watch 在某些情况下不可靠，用轮询替代（每 2 秒）
+  console.log('[watch] Starting file watcher (polling mode)...');
+
+  var lastFiles = new Set();
+
+  watchInterval = setInterval(function() {
+    try {
+      var files = new Set(
+        fs.readdirSync(TMP_DIR)
+          .filter(function(f) { return TASK_DONE_PATTERN.test(f); })
+      );
+
+      // 检测新文件
+      files.forEach(function(file) {
+        if (!lastFiles.has(file)) {
+          processTaskDoneFile(path.join(TMP_DIR, file));
+        }
+      });
+
+      lastFiles = files;
+    } catch (e) {
+      // 忽略
+    }
+  }, 2000);
+}
+
+// HTTP 服务器
+var server = http.createServer(async function(req, res) {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader('Content-Type', 'application/json');
+
+  function send(code, body) {
+    res.writeHead(code);
+    res.end(JSON.stringify(body, null, 2));
+  }
+
+  if (req.method === 'OPTIONS') {
+    return send(200, {});
+  }
+
+  var url = new URL(req.url, 'http://localhost:' + PORT);
+
+  // POST /event - 接收内部推送事件
+  if (req.method === 'POST' && url.pathname === '/event') {
+    var body = '';
+    req.on('data', function(chunk) { body += chunk; });
+    req.on('end', async function() {
+      try {
+        var event = JSON.parse(body);
+        event.timestamp = event.timestamp || new Date().toISOString();
+        await handleEvent(event);
+        send(200, { status: 'ok', event: event });
+      } catch (e) {
+        send(400, { error: e.message });
+      }
+    });
+    return;
+  }
+
+  // GET /status - 返回 daemon 状态
+  if (req.method === 'GET' && url.pathname === '/status') {
+    var throttleStatus = scheduler ? scheduler.getThrottleStatus() : null;
+    return send(200, {
+      status: 'running',
+      uptime: Math.floor((Date.now() - state.startTime) / 1000),
+      uptimeHuman: formatUptime(Date.now() - state.startTime),
+      eventCount: state.eventCount,
+      lastEventTime: state.lastEventTime,
+      watchedDir: TMP_DIR,
+      archiveDir: ARCHIVE_DIR,
+      schedulerLoaded: scheduler !== null,
+      throttleStatus: throttleStatus
+    });
+  }
+
+  // GET /events - 返回最近 50 个事件
+  if (req.method === 'GET' && url.pathname === '/events') {
+    return send(200, {
+      count: state.events.length,
+      events: state.events,
+    });
+  }
+
+  // GET /queue - 返回队列摘要（调度器）
+  if (req.method === 'GET' && url.pathname === '/queue') {
+    if (!scheduler) {
+      return send(503, { error: 'Scheduler not loaded' });
+    }
+    try {
+      var summary = scheduler.getQueueSummary();
+      return send(200, summary);
+    } catch (e) {
+      return send(500, { error: e.message });
+    }
+  }
+
+  // POST /schedule - 手动触发一次调度
+  if (req.method === 'POST' && url.pathname === '/schedule') {
+    if (!scheduler) {
+      return send(503, { error: 'Scheduler not loaded' });
+    }
+    try {
+      var scheduleResult = scheduler.scheduleNext();
+      return send(200, { status: 'ok', result: scheduleResult });
+    } catch (e) {
+      return send(500, { error: e.message });
+    }
+  }
+
+  // POST /block - 标记任务卡住
+  if (req.method === 'POST' && url.pathname === '/block') {
+    if (!scheduler) {
+      return send(503, { error: 'Scheduler not loaded' });
+    }
+    var body = '';
+    req.on('data', function(chunk) { body += chunk; });
+    req.on('end', function() {
+      try {
+        var data = JSON.parse(body);
+        if (!data.task_id) {
+          return send(400, { error: 'Missing task_id' });
+        }
+        var blockResult = scheduler.handleBlock(data.task_id, data.reason || 'manual');
+        return send(200, { status: 'ok', result: blockResult });
+      } catch (e) {
+        return send(500, { error: e.message });
+      }
+    });
+    return;
+  }
+
+  // POST /approve - 确认 proposal
+  if (req.method === 'POST' && url.pathname === '/approve') {
+    var body = '';
+    req.on('data', function(chunk) { body += chunk; });
+    req.on('end', async function() {
+      try {
+        var data = JSON.parse(body);
+        if (!data.task_id) {
+          return send(400, { error: 'Missing task_id' });
+        }
+
+        // 调用 approve-task.sh approve
+        var approveResult = await execScript('approve-task.sh', ['approve', data.task_id]);
+
+        if (approveResult) {
+          // 确认后触发调度（可能立即启动执行）
+          if (scheduler) {
+            scheduler.scheduleNext();
+          }
+          return send(200, { status: 'approved', task_id: data.task_id });
+        } else {
+          return send(500, { error: 'approve-task.sh failed' });
+        }
+      } catch (e) {
+        return send(500, { error: e.message });
+      }
+    });
+    return;
+  }
+
+  // POST /reject - 拒绝 proposal
+  if (req.method === 'POST' && url.pathname === '/reject') {
+    var body = '';
+    req.on('data', function(chunk) { body += chunk; });
+    req.on('end', async function() {
+      try {
+        var data = JSON.parse(body);
+        if (!data.task_id) {
+          return send(400, { error: 'Missing task_id' });
+        }
+
+        var reason = data.reason || '';
+
+        // 调用 approve-task.sh reject
+        var rejectResult = await execScript('approve-task.sh', ['reject', data.task_id, reason]);
+
+        if (rejectResult) {
+          return send(200, { status: 'rejected', task_id: data.task_id, reason: reason });
+        } else {
+          return send(500, { error: 'approve-task.sh reject failed' });
+        }
+      } catch (e) {
+        return send(500, { error: e.message });
+      }
+    });
+    return;
+  }
+
+  // POST /approve-proposal - 搞钱大王确认方案+case（L2-1 完成后）
+  if (req.method === 'POST' && url.pathname === '/approve-proposal') {
+    var body = '';
+    req.on('data', function(chunk) { body += chunk; });
+    req.on('end', async function() {
+      try {
+        var data = JSON.parse(body);
+        if (!data.task_id) {
+          return send(400, { error: 'Missing task_id' });
+        }
+
+        // 调用 approve-task.sh approve
+        var approveResult = await execScript('approve-task.sh', ['approve', data.task_id]);
+
+        if (approveResult) {
+          // 确认后触发调度（可能立即启动 L2-2）
+          if (scheduler) {
+            scheduler.scheduleNext();
+          }
+          return send(200, { status: 'proposal-approved', task_id: data.task_id });
+        } else {
+          return send(500, { error: 'approve-task.sh failed' });
+        }
+      } catch (e) {
+        return send(500, { error: e.message });
+      }
+    });
+    return;
+  }
+
+  // POST /approve-final - 搞钱大王最终确认（L2-4 完成后）
+  if (req.method === 'POST' && url.pathname === '/approve-final') {
+    var body = '';
+    req.on('data', function(chunk) { body += chunk; });
+    req.on('end', async function() {
+      try {
+        var data = JSON.parse(body);
+        if (!data.task_id) {
+          return send(400, { error: 'Missing task_id' });
+        }
+
+        if (!scheduler) {
+          return send(503, { error: 'Scheduler not loaded' });
+        }
+
+        // 调用 scheduler 的最终确认处理
+        var result = scheduler.handleFinalApprove(data.task_id);
+
+        if (result.success) {
+          // 记录 Opus 执行完成
+          var execId = data.task_id + '-final-' + Date.now();
+          completeOpusExecution(execId, true, {
+            summary: 'Final approval completed for task: ' + data.task_id,
+            turns: 1
+          });
+
+          // 触发下一任务调度
+          scheduler.scheduleNext();
+          return send(200, { status: 'final-approved', task_id: data.task_id, state: result.state });
+        } else {
+          return send(400, result);
+        }
+      } catch (e) {
+        return send(500, { error: e.message });
+      }
+    });
+    return;
+  }
+
+  // POST /reject-proposal - 搞钱大王拒绝方案（回到 PROPOSED 重新生成）
+  if (req.method === 'POST' && url.pathname === '/reject-proposal') {
+    var body = '';
+    req.on('data', function(chunk) { body += chunk; });
+    req.on('end', async function() {
+      try {
+        var data = JSON.parse(body);
+        if (!data.task_id) {
+          return send(400, { error: 'Missing task_id' });
+        }
+
+        var reason = data.reason || '方案需要修改';
+
+        // 调用 approve-task.sh reject
+        var rejectResult = await execScript('approve-task.sh', ['reject', data.task_id, reason]);
+
+        if (rejectResult) {
+          // 重新生成 proposal
+          if (scheduler) {
+            scheduler.processProposedTasks();
+          }
+          return send(200, { status: 'proposal-rejected', task_id: data.task_id, reason: reason });
+        } else {
+          return send(500, { error: 'approve-task.sh reject failed' });
+        }
+      } catch (e) {
+        return send(500, { error: e.message });
+      }
+    });
+    return;
+  }
+
+  send(404, { error: 'Not found' });
+});
+
+function formatUptime(ms) {
+  var sec = Math.floor(ms / 1000);
+  var h = Math.floor(sec / 3600);
+  var m = Math.floor((sec % 3600) / 60);
+  var s = sec % 60;
+  return h + 'h ' + m + 'm ' + s + 's';
+}
+
+// 主入口
+async function main() {
+  console.log('\n========================================');
+  console.log('  event-daemon - 事件驱动任务管道');
+  console.log('========================================\n');
+
+  // 初始化 session 列表
+  try {
+    var output = execSync('screen -ls 2>/dev/null || echo ""', { encoding: 'utf-8' });
+    lastSessions = parseScreenList(output);
+    console.log('[startup] Current screen sessions: ' + lastSessions.size);
+  } catch (e) {
+    console.log('[startup] No screen sessions found');
+  }
+
+  // 扫描积压文件
+  await scanBacklog();
+
+  // 启动文件监听
+  startFileWatcher();
+
+  // 启动 Screen 监控（30 秒轮询）
+  setInterval(checkScreenSessions, 30000);
+  console.log('[startup] Screen monitor started (30s interval)');
+
+  // 启动时检查 PROPOSED 任务
+  if (scheduler) {
+    console.log('[startup] Checking for PROPOSED tasks...');
+    scheduler.processProposedTasks();
+  }
+
+  // 启动 HTTP 服务器
+  server.listen(PORT, function() {
+    console.log('\n[event-daemon] Listening on port ' + PORT);
+    console.log('   POST /event           → 接收事件');
+    console.log('   GET  /status          → 查询状态');
+    console.log('   GET  /events          → 查看事件列表');
+    console.log('   GET  /queue           → 查看队列摘要');
+    console.log('   POST /schedule        → 触发调度');
+    console.log('   POST /block           → 标记任务卡住');
+    console.log('   POST /approve         → 确认 proposal (旧版)');
+    console.log('   POST /reject          → 拒绝 proposal (旧版)');
+    console.log('   POST /approve-proposal → 确认方案+case (L2-1)');
+    console.log('   POST /reject-proposal  → 拒绝方案重新生成');
+    console.log('   POST /approve-final    → 最终确认 (L2-4)\n');
+    console.log('[watch] Monitoring: ' + TMP_DIR + '/task-done-*.json');
+    console.log('[archive] Moving to: ' + ARCHIVE_DIR + '/\n');
+  });
+}
+
+// 优雅退出
+process.on('SIGINT', function() {
+  console.log('\n[event-daemon] Shutting down...');
+  if (watchInterval) clearInterval(watchInterval);
+  server.close();
+  process.exit(0);
+});
+
+process.on('SIGTERM', function() {
+  console.log('\n[event-daemon] Received SIGTERM');
+  if (watchInterval) clearInterval(watchInterval);
+  server.close();
+  process.exit(0);
+});
+
+main().catch(function(e) {
+  console.error('[fatal]', e);
+  process.exit(1);
+});
