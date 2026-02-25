@@ -261,7 +261,7 @@ export async function fetchStats(): Promise<StatsData | null> {
     const cacheBust = `?t=${Date.now()}`;
     const res = await fetch(`${API_BASE}/stats.json${cacheBust}`, {
       cache: 'no-store',
-      signal: AbortSignal.timeout(8000),
+      signal: AbortSignal.timeout(15000),
     });
     if (!res.ok) throw new Error('Failed to fetch');
     return await res.json();

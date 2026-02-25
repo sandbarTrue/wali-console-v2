@@ -416,14 +416,28 @@ function VerifyReportsCard({ reports }: { reports: VerifyReport[] }) {
 export default function TasksPage() {
   const [stats, setStats] = useState<StatsData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
+    let retryCount = 0;
     async function load() {
       const data = await fetchStats();
       if (cancelled) return;
-      if (data) setStats(data);
+      if (data) {
+        setStats(data);
+        setError(null);
+        retryCount = 0;
+      } else if (!stats) {
+        // First load failed - retry quickly up to 3 times
+        retryCount++;
+        if (retryCount <= 3) {
+          setTimeout(load, 2000);
+          return;
+        }
+        setError('数据加载失败，请刷新页面重试');
+      }
       setLoading(false);
     }
     load();
@@ -458,6 +472,22 @@ export default function TasksPage() {
         <div className="text-center">
           <div className="w-8 h-8 border-2 border-purple-500 border-t-transparent rounded-full animate-spin mx-auto mb-4" />
           <p className="text-[#8b949e] text-sm">加载中...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (error && !stats) {
+    return (
+      <div className="flex items-center justify-center min-h-[60vh]">
+        <div className="text-center">
+          <p className="text-red-400 text-sm mb-4">{error}</p>
+          <button
+            onClick={() => window.location.reload()}
+            className="px-4 py-2 bg-purple-600 hover:bg-purple-500 text-white rounded-lg text-sm"
+          >
+            🔄 重新加载
+          </button>
         </div>
       </div>
     );
