@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { fetchStats, StatsData, BusinessTask, ExecutionDetail, VerifyReport } from '@/lib/api';
+import { fetchStats, fetchTasksOnly, startBackgroundSync, StatsData, BusinessTask, ExecutionDetail, VerifyReport } from '@/lib/api';
 
 // ========== Helper Functions ==========
 
@@ -422,27 +422,37 @@ export default function TasksPage() {
   useEffect(() => {
     let cancelled = false;
     let retryCount = 0;
+
     async function load() {
-      const data = await fetchStats();
+      // fetchTasksOnly() loads only task data (~50KB) for fast initial load
+      const data = await fetchTasksOnly();
       if (cancelled) return;
       if (data) {
         setStats(data);
         setError(null);
         retryCount = 0;
+        setLoading(false);
       } else if (!stats) {
-        // First load failed - retry quickly up to 3 times
         retryCount++;
         if (retryCount <= 3) {
           setTimeout(load, 2000);
           return;
         }
         setError('数据加载失败，请刷新页面重试');
+        setLoading(false);
       }
-      setLoading(false);
     }
     load();
-    const interval = setInterval(load, 30_000);
-    return () => { cancelled = true; clearInterval(interval); };
+
+    // Background sync every 30s — only pushes updates when data changed
+    const stopSync = startBackgroundSync((newData) => {
+      if (!cancelled) {
+        setStats(newData);
+        setError(null);
+      }
+    });
+
+    return () => { cancelled = true; stopSync(); };
   }, []);
 
   const waliStatus = stats?.wali_status as any;

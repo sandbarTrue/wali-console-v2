@@ -1,4 +1,17 @@
-const API_BASE = 'https://junaitools.com/wali-api';
+const REMOTE_API = 'https://junaitools.com/wali-api';
+const LOCAL_API = 'http://10.37.120.38:3848';
+// Detect best API: local (LAN) is ~100ms, remote (Spaceship US) is ~5-12s
+let API_BASE = REMOTE_API;
+let _localApiChecked = false;
+async function detectApi(): Promise<string> {
+  if (_localApiChecked) return API_BASE;
+  _localApiChecked = true;
+  try {
+    const res = await fetch(`${LOCAL_API}/health`, { signal: AbortSignal.timeout(2000) });
+    if (res.ok) { API_BASE = LOCAL_API; return LOCAL_API; }
+  } catch { /* local unreachable */ }
+  return REMOTE_API;
+}
 
 export interface ZhipuQuotaData {
   level: string;
@@ -255,19 +268,152 @@ export interface ClaudeCodeData {
   total_events: number;
 }
 
-export async function fetchStats(): Promise<StatsData | null> {
+const CACHE_KEY = 'wali-stats-cache';
+const CACHE_TS_KEY = 'wali-stats-ts';
+const SYNC_INTERVAL = 30000; // 30s
+
+/** Read cached data from localStorage */
+function getCachedStats(): StatsData | null {
+  if (typeof window === 'undefined') return null;
   try {
-    // 添加 cache-bust 参数防止浏览器缓存
-    const cacheBust = `?t=${Date.now()}`;
-    const res = await fetch(`${API_BASE}/stats.json${cacheBust}`, {
-      cache: 'no-store',
-      signal: AbortSignal.timeout(15000),
-    });
-    if (!res.ok) throw new Error('Failed to fetch');
-    return await res.json();
+    const raw = localStorage.getItem(CACHE_KEY);
+    return raw ? JSON.parse(raw) : null;
   } catch {
     return null;
   }
+}
+
+/** Save data to localStorage */
+function setCachedStats(data: StatsData): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(CACHE_KEY, JSON.stringify(data));
+    localStorage.setItem(CACHE_TS_KEY, String(Date.now()));
+  } catch {
+    // quota exceeded — clear old data
+    try { localStorage.removeItem(CACHE_KEY); } catch { /* ignore */ }
+  }
+}
+
+/** Get cached timestamp */
+function getCacheAge(): number {
+  if (typeof window === 'undefined') return Infinity;
+  const ts = localStorage.getItem(CACHE_TS_KEY);
+  return ts ? Date.now() - Number(ts) : Infinity;
+}
+
+/**
+ * Fetch stats with localStorage caching.
+ * - Returns cached data immediately if available and fresh (<30s)
+ * - Always fetches in background and updates cache
+ * - Returns null only if both cache and network fail
+ */
+export async function fetchStats(): Promise<StatsData | null> {
+  const cached = getCachedStats();
+  const cacheAge = getCacheAge();
+
+  // If cache is fresh enough, return it directly
+  if (cached && cacheAge < SYNC_INTERVAL) {
+    return cached;
+  }
+
+  const api = await detectApi();
+  const isLocal = api === LOCAL_API;
+
+  // Try network fetch
+  try {
+    const cacheBust = `?t=${Date.now()}`;
+    const url = isLocal ? `${api}/stats${cacheBust}` : `${api}/stats.json${cacheBust}`;
+    const res = await fetch(url, {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(isLocal ? 5000 : 15000),
+    });
+    if (!res.ok) throw new Error('Failed to fetch');
+    const data: StatsData = await res.json();
+    setCachedStats(data);
+    return data;
+  } catch {
+    // Network failed — return stale cache if available
+    return cached;
+  }
+}
+
+/**
+ * Fetch tasks-only data (much smaller payload, ~50KB vs 135KB).
+ * Used by tasks page for fast initial load.
+ */
+export async function fetchTasksOnly(): Promise<StatsData | null> {
+  const cached = getCachedStats();
+  const cacheAge = getCacheAge();
+
+  // If cache is fresh enough, return it directly
+  if (cached && cacheAge < SYNC_INTERVAL) {
+    return cached;
+  }
+
+  const api = await detectApi();
+  const isLocal = api === LOCAL_API;
+
+  // Try tasks endpoint first (small, fast)
+  try {
+    const cacheBust = `?t=${Date.now()}`;
+    const url = isLocal ? `${api}/tasks${cacheBust}` : `${api}/tasks.json${cacheBust}`;
+    const res = await fetch(url, {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(isLocal ? 3000 : 10000),
+    });
+    if (res.ok) {
+      const partial = await res.json();
+      const data: StatsData = {
+        ...(cached || {} as StatsData),
+        generated_at: partial.generated_at,
+        wali_status: partial.wali_status,
+      };
+      setCachedStats(data);
+      return data;
+    }
+  } catch {
+    // Fall through to full stats
+  }
+
+  // Fallback to full stats
+  return fetchStats();
+}
+
+/**
+ * Start background sync: fetches stats.json every 30s and calls onUpdate.
+ * Returns cleanup function.
+ */
+export function startBackgroundSync(onUpdate: (data: StatsData) => void): () => void {
+  let timer: ReturnType<typeof setInterval> | null = null;
+
+  const sync = async () => {
+    try {
+      const api = await detectApi();
+      const isLocal = api === LOCAL_API;
+      const cacheBust = `?t=${Date.now()}`;
+      const url = isLocal ? `${api}/tasks${cacheBust}` : `${api}/tasks.json${cacheBust}`;
+      const res = await fetch(url, {
+        cache: 'no-store',
+        signal: AbortSignal.timeout(isLocal ? 3000 : 10000),
+      });
+      if (!res.ok) return;
+      const partial = await res.json();
+      const cached = getCachedStats();
+      const data: StatsData = {
+        ...(cached || {} as StatsData),
+        generated_at: partial.generated_at,
+        wali_status: partial.wali_status,
+      };
+      setCachedStats(data);
+      onUpdate(data);
+    } catch {
+      // Silently fail — will retry next interval
+    }
+  };
+
+  timer = setInterval(sync, SYNC_INTERVAL);
+  return () => { if (timer) clearInterval(timer); };
 }
 
 /**

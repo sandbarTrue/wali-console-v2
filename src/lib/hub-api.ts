@@ -98,8 +98,9 @@ export interface HubCommand {
   completedAt?: string;
 }
 
-async function hubFetch<T>(path: string, options?: RequestInit): Promise<T> {
+async function hubFetch<T>(path: string, options?: RequestInit & { timeoutMs?: number }): Promise<T> {
   const url = `${HUB_BASE}${path}`;
+  const timeout = options?.timeoutMs || 15000;
   const res = await fetch(url, {
     ...options,
     headers: {
@@ -108,7 +109,7 @@ async function hubFetch<T>(path: string, options?: RequestInit): Promise<T> {
       ...(options?.headers || {}),
     },
     cache: 'no-store',
-    signal: AbortSignal.timeout(10000),
+    signal: AbortSignal.timeout(timeout),
   });
   if (!res.ok) {
     throw new Error(`Hub API error: ${res.status} ${res.statusText}`);
@@ -125,8 +126,25 @@ export async function getHubInstances(): Promise<HubInstance[]> {
 }
 
 export async function getHubSnapshot(instanceId: string): Promise<HubSnapshot | null> {
+  // Try static JSON file first (fast, bypasses PHP proxy + MySQL)
   try {
-    const raw = await hubFetch<{ data: string; created_at: string }>(`/snapshot/${instanceId}`);
+    const staticUrl = `https://junaitools.com/hub/snapshot-${instanceId}.json?t=${Date.now()}`;
+    const res = await fetch(staticUrl, {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(15000),
+    });
+    if (res.ok) {
+      const raw = await res.json();
+      if (raw.data) {
+        return typeof raw.data === 'string' ? JSON.parse(raw.data) : raw.data;
+      }
+    }
+  } catch {
+    // Fall through to PHP proxy
+  }
+  // Fallback: PHP proxy → Node.js → MySQL
+  try {
+    const raw = await hubFetch<{ data: string; created_at: string }>(`/snapshot/${instanceId}`, { timeoutMs: 30000 });
     if (raw.data) {
       return typeof raw.data === 'string' ? JSON.parse(raw.data) : raw.data;
     }
