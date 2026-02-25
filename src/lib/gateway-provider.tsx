@@ -208,11 +208,11 @@ export function useConnectionState(): {
   const { state, connected } = useGateway();
 
   const stateMap: Record<ConnectionState, { label: string; color: string }> = {
-    disconnected: { label: '已断开', color: 'text-red-400' },
+    disconnected: { label: '离线模式', color: 'text-[#6e7681]' },
     connecting: { label: '连接中...', color: 'text-yellow-400' },
     authenticating: { label: '认证中...', color: 'text-yellow-400' },
     connected: { label: '已连接', color: 'text-green-400' },
-    reconnecting: { label: '重连中...', color: 'text-orange-400' },
+    reconnecting: { label: '离线模式', color: 'text-[#6e7681]' },
   };
 
   return {

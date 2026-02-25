@@ -51,8 +51,8 @@ type EventHandler = (payload: unknown) => void;
 const DEFAULT_URL = 'ws://127.0.0.1:18789';
 const DEFAULT_TOKEN = 'my-secret-token-123';
 const REQUEST_TIMEOUT = 30000;
-const RECONNECT_DELAY = 800;
-const MAX_RECONNECT_DELAY = 30000;
+const RECONNECT_DELAY = 5000;
+const MAX_RECONNECT_DELAY = 120000;
 
 export class GatewayClient {
   private ws: WebSocket | null = null;

@@ -22,11 +22,11 @@ export default function ConnectionIndicator({
   }[size];
 
   const dotColorClass = {
-    disconnected: 'bg-red-500',
+    disconnected: 'bg-gray-500',
     connecting: 'bg-yellow-500 animate-pulse',
     authenticating: 'bg-yellow-500 animate-pulse',
     connected: 'bg-green-500',
-    reconnecting: 'bg-orange-500 animate-pulse',
+    reconnecting: 'bg-gray-500',
   }[state];
 
   return (
