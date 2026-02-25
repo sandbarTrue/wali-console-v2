@@ -1,0 +1,367 @@
+'use client';
+
+import { useState, useEffect, useRef, useCallback } from 'react';
+import { useGateway, useGatewayEvent } from '@/lib/gateway-provider';
+import Card from '@/components/Card';
+
+interface Session {
+  id: string;
+  name: string;
+  createdAt: string;
+  lastActiveAt: string;
+  messageCount: number;
+}
+
+interface Message {
+  id: string;
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+  timestamp: string;
+  toolCalls?: ToolCall[];
+}
+
+interface ToolCall {
+  id: string;
+  name: string;
+  arguments: Record<string, unknown>;
+  status: 'pending' | 'running' | 'completed' | 'failed';
+}
+
+interface ChatPayload {
+  type: 'start' | 'chunk' | 'tool_call' | 'complete' | 'error';
+  sessionId?: string;
+  messageId?: string;
+  content?: string;
+  toolCall?: ToolCall;
+  error?: string;
+}
+
+export default function ChatPage() {
+  const { client, connected, request } = useGateway();
+  const [sessions, setSessions] = useState<Session[]>([]);
+  const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [input, setInput] = useState('');
+  const [isLoading, setIsLoading] = useState(false);
+  const [streamingContent, setStreamingContent] = useState('');
+  const [streamingMessageId, setStreamingMessageId] = useState<string | null>(null);
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+
+  // Load sessions list
+  useEffect(() => {
+    if (!connected) return;
+
+    async function loadSessions() {
+      try {
+        const result = await request<{ sessions: Session[] }>('sessions.list', {});
+        if (result?.sessions) {
+          setSessions(result.sessions);
+          if (!currentSessionId && result.sessions.length > 0) {
+            setCurrentSessionId(result.sessions[0].id);
+          }
+        }
+      } catch (err) {
+        console.error('Failed to load sessions:', err);
+      }
+    }
+
+    loadSessions();
+  }, [connected, request, currentSessionId]);
+
+  // Load chat history when session changes
+  useEffect(() => {
+    if (!connected || !currentSessionId) return;
+
+    async function loadHistory() {
+      try {
+        setIsLoading(true);
+        const result = await request<{ messages: Message[] }>('chat.history', {
+          sessionId: currentSessionId,
+          limit: 100,
+        });
+        setMessages(result?.messages || []);
+      } catch (err) {
+        console.error('Failed to load history:', err);
+        setMessages([]);
+      } finally {
+        setIsLoading(false);
+      }
+    }
+
+    loadHistory();
+  }, [connected, currentSessionId, request]);
+
+  // Handle chat events
+  const handleChatEvent = useCallback((payload: ChatPayload) => {
+    if (payload.sessionId && payload.sessionId !== currentSessionId) return;
+
+    switch (payload.type) {
+      case 'start':
+        setStreamingMessageId(payload.messageId || null);
+        setStreamingContent('');
+        setIsLoading(true);
+        break;
+
+      case 'chunk':
+        if (payload.content) {
+          setStreamingContent(prev => prev + payload.content);
+        }
+        break;
+
+      case 'tool_call':
+        if (payload.messageId && payload.toolCall) {
+          setMessages(prev => {
+            const msg = prev.find(m => m.id === payload.messageId);
+            if (msg) {
+              return prev.map(m =>
+                m.id === payload.messageId
+                  ? { ...m, toolCalls: [...(m.toolCalls || []), payload.toolCall!] }
+                  : m
+              );
+            }
+            return prev;
+          });
+        }
+        break;
+
+      case 'complete':
+        if (payload.messageId) {
+          const newMessage: Message = {
+            id: payload.messageId,
+            role: 'assistant',
+            content: streamingContent,
+            timestamp: new Date().toISOString(),
+          };
+          setMessages(prev => [...prev, newMessage]);
+          setStreamingContent('');
+          setStreamingMessageId(null);
+          setIsLoading(false);
+        }
+        break;
+
+      case 'error':
+        console.error('Chat error:', payload.error);
+        setIsLoading(false);
+        setStreamingContent('');
+        setStreamingMessageId(null);
+        break;
+    }
+  }, [currentSessionId, streamingContent]);
+
+  // Subscribe to chat events
+  useGatewayEvent<ChatPayload>('chat', handleChatEvent);
+
+  // Auto-scroll to bottom
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages, streamingContent]);
+
+  // Send message
+  const sendMessage = async () => {
+    if (!input.trim() || !connected || !currentSessionId || isLoading) return;
+
+    const userMessage: Message = {
+      id: `temp-${Date.now()}`,
+      role: 'user',
+      content: input.trim(),
+      timestamp: new Date().toISOString(),
+    };
+
+    setMessages(prev => [...prev, userMessage]);
+    const messageContent = input.trim();
+    setInput('');
+
+    try {
+      await request('chat.send', {
+        sessionId: currentSessionId,
+        content: messageContent,
+      });
+    } catch (err) {
+      console.error('Failed to send message:', err);
+    }
+  };
+
+  // Abort streaming
+  const handleAbort = async () => {
+    if (!currentSessionId || !streamingMessageId) return;
+
+    try {
+      await request('chat.abort', {
+        sessionId: currentSessionId,
+        messageId: streamingMessageId,
+      });
+      setStreamingContent('');
+      setStreamingMessageId(null);
+      setIsLoading(false);
+    } catch (err) {
+      console.error('Failed to abort:', err);
+    }
+  };
+
+  // Create new session
+  const createNewSession = async () => {
+    try {
+      const result = await request<{ session: Session }>('sessions.create', {
+        name: `New Chat ${sessions.length + 1}`,
+      });
+      if (result?.session) {
+        setSessions(prev => [result.session, ...prev]);
+        setCurrentSessionId(result.session.id);
+        setMessages([]);
+      }
+    } catch (err) {
+      console.error('Failed to create session:', err);
+    }
+  };
+
+  // Format timestamp
+  const formatTime = (ts: string) => {
+    return new Date(ts).toLocaleTimeString('zh-CN', {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  };
+
+  return (
+    <div className="flex h-[calc(100vh-4rem)] gap-4">
+      {/* Session List */}
+      <div className="w-64 shrink-0 hidden md:block">
+        <Card className="h-full flex flex-col" hover={false}>
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="text-sm font-semibold text-white">Sessions</h2>
+            <button
+              onClick={createNewSession}
+              disabled={!connected}
+              className="text-xs px-2 py-1 rounded bg-purple-500/20 text-purple-400 hover:bg-purple-500/30 disabled:opacity-50"
+            >
+              + New
+            </button>
+          </div>
+          <div className="flex-1 overflow-y-auto space-y-1">
+            {sessions.map(session => (
+              <button
+                key={session.id}
+                onClick={() => setCurrentSessionId(session.id)}
+                className={`w-full text-left px-3 py-2 rounded-lg text-xs transition-colors ${
+                  currentSessionId === session.id
+                    ? 'bg-purple-500/20 text-purple-400 border border-purple-500/30'
+                    : 'text-[#8b949e] hover:bg-[#21262d] hover:text-white'
+                }`}
+              >
+                <div className="font-medium truncate">{session.name}</div>
+                <div className="text-[10px] text-[#6e7681] mt-0.5">
+                  {session.messageCount} messages
+                </div>
+              </button>
+            ))}
+            {sessions.length === 0 && (
+              <div className="text-center text-[#6e7681] text-xs py-8">
+                No sessions yet
+              </div>
+            )}
+          </div>
+        </Card>
+      </div>
+
+      {/* Chat Panel */}
+      <div className="flex-1 flex flex-col min-w-0">
+        <Card className="flex-1 flex flex-col" hover={false}>
+          {/* Messages */}
+          <div className="flex-1 overflow-y-auto space-y-4 mb-4">
+            {isLoading && messages.length === 0 && (
+              <div className="text-center text-[#6e7681] text-sm py-8">
+                Loading...
+              </div>
+            )}
+
+            {messages.map(msg => (
+              <div
+                key={msg.id}
+                className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
+              >
+                <div
+                  className={`max-w-[80%] rounded-lg px-4 py-2 ${
+                    msg.role === 'user'
+                      ? 'bg-purple-500/20 text-white'
+                      : 'bg-[#21262d] text-[#c9d1d9]'
+                  }`}
+                >
+                  <div className="text-xs text-[#6e7681] mb-1">
+                    {msg.role === 'user' ? 'You' : 'Assistant'} · {formatTime(msg.timestamp)}
+                  </div>
+                  <div className="text-sm whitespace-pre-wrap prose prose-invert prose-sm max-w-none">
+                    {msg.content}
+                  </div>
+                  {msg.toolCalls && msg.toolCalls.length > 0 && (
+                    <div className="mt-2 space-y-1">
+                      {msg.toolCalls.map(tc => (
+                        <div
+                          key={tc.id}
+                          className="text-[10px] px-2 py-1 rounded bg-amber-500/10 text-amber-400 border border-amber-500/30"
+                        >
+                          🔧 {tc.name} ({tc.status})
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            ))}
+
+            {/* Streaming message */}
+            {streamingContent && (
+              <div className="flex justify-start">
+                <div className="max-w-[80%] rounded-lg px-4 py-2 bg-[#21262d] text-[#c9d1d9]">
+                  <div className="text-xs text-[#6e7681] mb-1">Assistant · typing...</div>
+                  <div className="text-sm whitespace-pre-wrap">{streamingContent}</div>
+                </div>
+              </div>
+            )}
+
+            <div ref={messagesEndRef} />
+          </div>
+
+          {/* Input */}
+          <div className="border-t border-[#30363d] pt-4">
+            <div className="flex gap-2">
+              <textarea
+                ref={inputRef}
+                value={input}
+                onChange={e => setInput(e.target.value)}
+                onKeyDown={e => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    sendMessage();
+                  }
+                }}
+                placeholder={connected ? 'Type a message...' : 'Connecting...'}
+                disabled={!connected || isLoading}
+                className="flex-1 bg-[#0d1117] border border-[#30363d] rounded-lg px-4 py-2 text-sm text-white placeholder-[#6e7681] resize-none focus:outline-none focus:border-purple-500 disabled:opacity-50"
+                rows={2}
+              />
+              <div className="flex flex-col gap-2">
+                {isLoading && streamingMessageId ? (
+                  <button
+                    onClick={handleAbort}
+                    className="px-4 py-2 rounded-lg bg-red-500/20 text-red-400 hover:bg-red-500/30 text-sm font-medium"
+                  >
+                    Stop
+                  </button>
+                ) : (
+                  <button
+                    onClick={sendMessage}
+                    disabled={!connected || !input.trim() || isLoading}
+                    className="px-4 py-2 rounded-lg bg-purple-500/20 text-purple-400 hover:bg-purple-500/30 disabled:opacity-50 text-sm font-medium"
+                  >
+                    Send
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </Card>
+      </div>
+    </div>
+  );
+}
