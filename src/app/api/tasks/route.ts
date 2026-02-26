@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
-import { defaultTasks } from '@/data/tasks';
 
 export async function GET() {
-  return NextResponse.json(defaultTasks);
+  // 迁移后任务数据由 WebSocket 实时推送，这里返回空列表占位
+  return NextResponse.json([]);
 }

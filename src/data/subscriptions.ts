@@ -71,7 +71,7 @@ export const defaultSubscriptions: Subscription[] = [
     name: 'Spaceship',
     provider: 'Spaceship',
     authMethod: '共享主机',
-    purpose: 'junaitools.com',
+    purpose: '主站点托管',
     cost: '~$5/月',
     status: 'active',
     icon: '🚀',

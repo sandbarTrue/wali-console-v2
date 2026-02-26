@@ -6,10 +6,9 @@ import StatusDot from '@/components/StatusDot';
 import DataSourceBadge from '@/components/DataSourceBadge';
 import ModelRanking from '@/components/ModelRanking';
 import { defaultModels, defaultBrainStatus, schedulingRules } from '@/data/models';
-import { fetchStats, StatsData } from '@/lib/api';
 import { transformModels, transformBrainStatus } from '@/lib/transform';
 import { ModelInfo, BrainStatus } from '@/types';
-import { useGateway } from '@/lib/gateway-provider';
+import { useConsole } from '@/lib/console-provider';
 
 function formatTokens(n: number): string {
   if (n >= 1000000) return (n / 1000000).toFixed(1) + 'M';
@@ -128,8 +127,8 @@ function BarChart({ data, maxVal, color }: { data: { label: string; value: numbe
 }
 
 export default function ModelsPage() {
-  const { connected, request } = useGateway();
-  const [stats, setStats] = useState<StatsData | null>(null);
+  const { connected, command } = useConsole();
+  const [stats, setStats] = useState<any | null>(null);
   const [isLive, setIsLive] = useState(false);
   const [loading, setLoading] = useState(true);
   const [dataSource, setDataSource] = useState<'gateway' | 'http'>('http');
@@ -137,46 +136,107 @@ export default function ModelsPage() {
   useEffect(() => {
     let cancelled = false;
 
-    async function loadFromGateway() {
-      if (!connected) return false;
+    async function loadAggregates() {
+      if (!connected) return;
       try {
-        const result = await request<{ models: unknown[] }>('models.list', {});
-        if (result?.models && !cancelled) {
-          // Gateway returns model data in a different format
-          // For now, still use HTTP for full stats, but mark gateway as connected
+        // usage.cost 提供按日模型维度的数据
+        const ures: any = await command('main', 'usage.cost', {});
+        const daily: any[] = ures?.daily || [];
+
+        // sessions.list 提供会话级别 Token 统计与默认模型
+        const sres: any = await command('main', 'sessions.list', {});
+        const sessions: any[] = sres?.sessions || [];
+
+        const models: Record<string, any> = {};
+        const ensure = (key: string) => {
+          if (!models[key]) {
+            models[key] = {
+              calls: 0,
+              input_tokens: 0,
+              output_tokens: 0,
+              cache_read_tokens: 0,
+              cost: 0,
+              today: { calls: 0, input_tokens: 0, output_tokens: 0, cost: 0 },
+              week: { calls: 0, input_tokens: 0, output_tokens: 0, cost: 0 },
+              month: { calls: 0, input_tokens: 0, output_tokens: 0, cost: 0 },
+            };
+          }
+          return models[key];
+        };
+
+        if (daily.length > 0) {
+          const todayIdx = daily.length - 1;
+          const weekStart = Math.max(0, daily.length - 7);
+          const monthStart = Math.max(0, daily.length - 30);
+          daily.forEach((day: any, idx: number) => {
+            const dm = day.models || {};
+            Object.entries(dm).forEach(([modelKey, data]: [string, any]) => {
+              const m = ensure(modelKey);
+              const inTok = data.inputTokens ?? data.input_tokens ?? 0;
+              const outTok = data.outputTokens ?? data.output_tokens ?? 0;
+              const cost = data.totalCost ?? data.cost ?? 0;
+              const calls = data.calls ?? 0;
+              m.calls += calls;
+              m.input_tokens += inTok;
+              m.output_tokens += outTok;
+              m.cost += cost;
+              if (idx === todayIdx) {
+                m.today.calls += calls;
+                m.today.input_tokens += inTok;
+                m.today.output_tokens += outTok;
+                m.today.cost = (m.today.cost || 0) + cost;
+              }
+              if (idx >= weekStart) {
+                m.week.calls += calls;
+                m.week.input_tokens += inTok;
+                m.week.output_tokens += outTok;
+                m.week.cost = (m.week.cost || 0) + cost;
+              }
+              if (idx >= monthStart) {
+                m.month.calls += calls;
+                m.month.input_tokens += inTok;
+                m.month.output_tokens += outTok;
+                m.month.cost = (m.month.cost || 0) + cost;
+              }
+            });
+          });
+        }
+
+        if (sessions.length > 0) {
+          const defaults = sres?.defaults || {};
+          sessions.forEach((s: any) => {
+            const provider = s.modelOverride?.modelProvider || defaults.modelProvider || s.modelProvider;
+            const model = s.modelOverride?.model || defaults.model || s.model;
+            const key = provider && model ? `${provider}/${model}` : (model || provider || 'unknown');
+            const m = ensure(key);
+            const it = s.inputTokens || 0;
+            const ot = s.outputTokens || 0;
+            m.input_tokens += it;
+            m.output_tokens += ot;
+            // 当没有 daily 数据时，至少有一个月级别的聚合
+            m.month.input_tokens += it;
+            m.month.output_tokens += ot;
+          });
+        }
+
+        const built = { models, brain_status: null };
+        if (!cancelled) {
+          setStats(built);
+          setIsLive(true);
           setDataSource('gateway');
-          return true;
         }
       } catch (err) {
-        console.error('Gateway models.list failed:', err);
+        console.error('Failed to aggregate model usage:', err);
+      } finally {
+        if (!cancelled) setLoading(false);
       }
-      return false;
     }
 
-    async function loadFromHttp() {
-      const data = await fetchStats();
-      if (cancelled) return false;
-      if (data) {
-        setStats(data);
-        setIsLive(true);
-        if (dataSource !== 'gateway') {
-          setDataSource('http');
-        }
-      }
-      return true;
-    }
-
-    async function load() {
-      await loadFromGateway();
-      await loadFromHttp();
-      setLoading(false);
-    }
-
-    load();
-    const interval = setInterval(load, 30_000);
+    loadAggregates();
+    const interval = setInterval(loadAggregates, 30_000);
 
     return () => { cancelled = true; clearInterval(interval); };
-  }, [connected, request, dataSource]);
+  }, [connected, command, dataSource]);
 
   const models: ModelInfo[] = isLive && stats ? transformModels(stats) : defaultModels;
   const activeModels = models.filter(m => (m._calls || m.tokensUsedMonth) > 0);
@@ -280,7 +340,7 @@ export default function ModelsPage() {
           )}
         </div>
         <div className="space-y-2">
-          {zq.limits.map((limit, i) => (
+          {zq.limits.map((limit: any, i: number) => (
             <div key={i}>
               <div className="flex justify-between text-xs mb-1">
                 <span className="text-[#8b949e]">{limit.type}</span>

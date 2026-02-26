@@ -3,10 +3,9 @@
 import { useEffect, useState } from 'react';
 import Card from '@/components/Card';
 import StatusDot from '@/components/StatusDot';
-import { StatsData, ActiveTask } from '@/lib/api';
+import { useAgentState } from '@/lib/console-provider';
 
 interface ActiveTasksCardProps {
-  stats: StatsData | null;
   isLive: boolean;
 }
 
@@ -62,7 +61,8 @@ function formatActionText(action: string): React.ReactNode {
   return <span className="text-[#8b949e]">{action}</span>;
 }
 
-export default function ActiveTasksCard({ stats, isLive }: ActiveTasksCardProps) {
+export default function ActiveTasksCard({ isLive }: ActiveTasksCardProps) {
+  const agent = useAgentState('main');
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -70,14 +70,14 @@ export default function ActiveTasksCard({ stats, isLive }: ActiveTasksCardProps)
     return () => clearInterval(timer);
   }, []);
 
-  if (!isLive || !stats) {
+  if (!isLive || !agent) {
     return null;
   }
 
-  const waliStatus = stats.wali_status;
-  const activeTasks: ActiveTask[] = stats.active_tasks || [];
-  const recentActions = waliStatus?.recentActions || [];
-  const sessions = stats.sessions;
+  const tasks = (agent.tasks as any[]) || [];
+  const activeTasks = tasks.filter((t: any) => t.status === 'active');
+  const recentActions = Array.isArray((agent as any).recentActions) ? ((agent as any).recentActions as any[]) : [];
+  const sessions = (agent.sessions as any) || null;
 
   // 如果没有任何活跃信息，不显示
   if (activeTasks.length === 0 && recentActions.length === 0 && (!sessions || sessions.today === 0)) {
@@ -89,7 +89,7 @@ export default function ActiveTasksCard({ stats, isLive }: ActiveTasksCardProps)
       <div className="flex items-center justify-between mb-4">
         <h2 className="text-lg font-semibold text-white">🎯 活跃任务快览</h2>
         <span className="text-[11px] text-[#6e7681]">
-          {stats.generated_at && `${formatTimeAgo(stats.generated_at, now)}更新`}
+          {agent?._meta?.last_update ? `${formatTimeAgo(new Date(agent._meta.last_update).toISOString(), now)}更新` : ''}
         </span>
       </div>
 
@@ -105,12 +105,12 @@ export default function ActiveTasksCard({ stats, isLive }: ActiveTasksCardProps)
           </div>
           {activeTasks.length > 0 ? (
             <div className="space-y-2">
-              {activeTasks.slice(0, 3).map((task, idx) => (
+              {activeTasks.slice(0, 3).map((task: any, idx: number) => (
                 <div key={idx} className="flex items-center gap-2 text-xs">
-                  <StatusDot status={task.stale ? 'degraded' : 'healthy'} size="sm" />
-                  <span className="text-[#c9d1d9] truncate flex-1">{task.name}</span>
+                  <StatusDot status={(task.stale ? 'degraded' : 'healthy') as any} size="sm" />
+                  <span className="text-[#c9d1d9] truncate flex-1">{task.title || task.name || '任务'}</span>
                   <span className="text-[#6e7681] whitespace-nowrap">
-                    {task.age_minutes}分钟
+                    {typeof task.age_minutes === 'number' ? `${task.age_minutes}分钟` : ''}
                   </span>
                 </div>
               ))}
@@ -135,13 +135,13 @@ export default function ActiveTasksCard({ stats, isLive }: ActiveTasksCardProps)
           </div>
           {recentActions.length > 0 ? (
             <div className="space-y-1.5">
-              {recentActions.slice(0, 4).map((action, idx) => (
+              {recentActions.slice(0, 4).map((action: any, idx: number) => (
                 <div key={idx} className="flex items-start gap-2 text-xs">
                   <span className="text-[10px] text-[#484f58] font-mono w-10 shrink-0">
-                    {action.time}
+                    {action.time || ''}
                   </span>
                   <span className="truncate flex-1">
-                    {formatActionText(action.action)}
+                    {formatActionText(action.action || '')}
                   </span>
                 </div>
               ))}
@@ -163,20 +163,20 @@ export default function ActiveTasksCard({ stats, isLive }: ActiveTasksCardProps)
             <div className="space-y-2">
               <div className="flex items-center justify-between text-xs">
                 <span className="text-[#8b949e]">今日对话</span>
-                <span className="text-white font-medium text-lg">{sessions.today}</span>
+                <span className="text-white font-medium text-lg">{(sessions as any).today ?? 0}</span>
               </div>
               <div className="flex items-center justify-between text-xs">
                 <span className="text-[#8b949e]">累计对话</span>
-                <span className="text-[#c9d1d9]">{sessions.total}</span>
+                <span className="text-[#c9d1d9]">{(sessions as any).total ?? 0}</span>
               </div>
               <div className="h-1.5 bg-[#21262d] rounded-full overflow-hidden mt-2">
                 <div
                   className="h-1.5 bg-gradient-to-r from-green-500 to-cyan-500 rounded-full"
-                  style={{ width: sessions.total > 0 ? `${Math.min((sessions.today / sessions.total) * 100, 100)}%` : '0%' }}
+                  style={{ width: (sessions as any).total > 0 ? `${Math.min((((sessions as any).today / (sessions as any).total) * 100), 100)}%` : '0%' }}
                 />
               </div>
               <div className="text-[10px] text-[#6e7681] text-center">
-                今日占比 {sessions.total > 0 ? ((sessions.today / sessions.total) * 100).toFixed(1) : 0}%
+                今日占比 {(sessions as any).total > 0 ? (((sessions as any).today / (sessions as any).total) * 100).toFixed(1) : 0}%
               </div>
             </div>
           ) : (

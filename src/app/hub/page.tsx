@@ -1,6 +1,7 @@
 'use client';
 
-import { useHub } from '@/lib/hub-provider';
+import { useConsole, useAgents } from '@/lib/console-provider';
+import { useEffect, useState } from 'react';
 
 function formatCost(n: number): string {
   if (n >= 1000) return '$' + (n / 1000).toFixed(1) + 'K';
@@ -57,9 +58,79 @@ function StatCard({ label, value, sub, icon }: { label: string; value: string | 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 export default function HubPage() {
-  const { instances, snapshot, connected, loading, lastUpdate, error, refresh } = useHub();
+  const { connected, command } = useConsole();
+  const instances = useAgents();
+  const [refreshing, setRefreshing] = useState(false);
 
-  if (loading && !snapshot) {
+  // Aggregated data states
+  const [sessionCount, setSessionCount] = useState(0);
+  const [recentSessions, setRecentSessions] = useState<any[]>([]);
+  const [activeCount, setActiveCount] = useState(0);
+
+  const [totalCost, setTotalCost] = useState(0);
+  const [totalTokens, setTotalTokens] = useState(0);
+  const [dailyCount, setDailyCount] = useState(0);
+  const [usageDaily, setUsageDaily] = useState<any[]>([]);
+
+  const [cronJobs, setCronJobs] = useState<any[]>([]);
+  const [skills, setSkills] = useState<any[]>([]);
+  const [channels, setChannels] = useState<Record<string, any>>({});
+  const [lastUpdate, setLastUpdate] = useState<number>(0);
+  const [error, setError] = useState<string | null>(null);
+
+  const loading = refreshing && !connected;
+  const refresh = async () => {
+    if (!connected) return;
+    try {
+      setRefreshing(true);
+      // sessions.list
+      const sres: any = await command('main', 'sessions.list', {});
+      const ss: any[] = sres?.sessions || [];
+      setRecentSessions(ss);
+      setSessionCount(sres?.count || ss.length || 0);
+      const active = ss.filter((s: any) => s.updatedAt && (Date.now() - s.updatedAt) < 30 * 60_000).length;
+      setActiveCount(active);
+
+      // usage.cost
+      const ures: any = await command('main', 'usage.cost', {});
+      const totals = ures?.totals || {};
+      setTotalCost(totals?.totalCost || 0);
+      setTotalTokens(totals?.totalTokens || 0);
+      const daily = ures?.daily || [];
+      setDailyCount(daily.length || 0);
+      setUsageDaily(daily);
+
+      // cron.list
+      const cres: any = await command('main', 'cron.list', { includeDisabled: true });
+      setCronJobs(cres?.jobs || []);
+
+      // channels.status
+      const chres: any = await command('main', 'channels.status', {});
+      setChannels(chres?.channels || {});
+
+      // skills.status
+      const skres: any = await command('main', 'skills.status', {});
+      setSkills(skres?.skills || []);
+
+      setLastUpdate(Date.now());
+      setError(null);
+    } catch (e: any) {
+      console.error('Hub refresh failed:', e);
+      setError(e?.message || '加载失败');
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!connected) return;
+    refresh();
+    const timer = setInterval(refresh, 30_000);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connected]);
+
+  if (loading) {
     return (
       <div className="space-y-6">
         <h1 className="text-2xl font-bold text-white flex items-center gap-2">🌐 Console Hub</h1>
@@ -71,42 +142,16 @@ export default function HubPage() {
     );
   }
 
-  // Parse snapshot data (Gateway raw format)
-  const snap = snapshot as any;
-  const sessions = snap?.sessions;
-  const usage = snap?.usage;
-  const cron = snap?.cron;
-  const cronStatus = snap?.cronStatus;
-  const skillsStatus = snap?.skillsStatus;
-  const channelsStatus = snap?.channelsStatus;
-
-  // Sessions stats
-  const sessionCount = sessions?.count || sessions?.total || 0;
-  const sessionList = sessions?.sessions || sessions?.recent || [];
-  const activeCount = sessionList.filter((s: any) => {
-    const updatedAt = s.updatedAt || s.lastActiveMin;
-    if (typeof updatedAt === 'number' && updatedAt > 1e12) {
-      return (Date.now() - updatedAt) < 30 * 60 * 1000; // active in last 30 min
-    }
-    return false;
-  }).length;
-
-  // Usage stats
-  const totals = usage?.totals || {};
-  const totalCost = totals.totalCost || 0;
-  const periodDays = usage?.days || 0;
-  const todayUsage = usage?.daily?.[usage.daily.length - 1] || {};
-
-  // Get top models by cost from daily data
+  // Get top models by cost from usage.daily data
   const modelCosts: Record<string, { calls: number; cost: number; tokens: number }> = {};
-  if (usage?.daily) {
-    for (const day of usage.daily) {
+  if (usageDaily && usageDaily.length > 0) {
+    for (const day of usageDaily) {
       if (day.models) {
         for (const [modelId, data] of Object.entries(day.models as Record<string, any>)) {
           if (!modelCosts[modelId]) modelCosts[modelId] = { calls: 0, cost: 0, tokens: 0 };
-          modelCosts[modelId].calls += (data.calls || 0);
-          modelCosts[modelId].cost += (data.totalCost || data.cost || 0);
-          modelCosts[modelId].tokens += (data.totalTokens || 0);
+          modelCosts[modelId].calls += (data as any).calls || 0;
+          modelCosts[modelId].cost += (data as any).totalCost || (data as any).cost || 0;
+          modelCosts[modelId].tokens += (data as any).totalTokens || 0;
         }
       }
     }
@@ -118,15 +163,13 @@ export default function HubPage() {
     .slice(0, 10);
 
   // Cron jobs
-  const cronJobs = cron?.jobs || [];
+  // cronJobs 已由 snap?.crons 提供
 
   // Skills
-  const skills = skillsStatus?.skills || [];
-  const workspaceSkills = skills.filter((s: any) => !s.bundled);
-  const bundledSkills = skills.filter((s: any) => s.bundled || s.source === 'openclaw-extra');
+  const workspaceSkills = skills.filter((s: any) => s?.source === 'workspace' || (s?.filePath || '').includes('workspace/skills'));
+  const bundledSkills = skills.filter((s: any) => s?.bundled || /bundled|builtin/i.test(s?.source || '') || s?.source === 'openclaw-extra');
 
   // Channels
-  const channels = channelsStatus?.channels || {};
   const activeChannels = Object.values(channels).filter((c: any) => c?.running).length;
 
   // Current instance
@@ -151,7 +194,7 @@ export default function HubPage() {
         </div>
       </div>
 
-      {error && !snapshot && (
+      {error && (
         <div className="bg-red-500/10 border border-red-500/30 rounded-xl p-4 text-red-400 text-sm">❌ {error}</div>
       )}
 
@@ -175,8 +218,8 @@ export default function HubPage() {
               </div>
               <div className="space-y-1 text-xs text-[#8b949e]">
                 <div>ID: <span className="text-[#e6edf3] font-mono">{inst.id}</span></div>
-                <div>心跳: <span className="text-[#e6edf3]">
-                  {inst.last_heartbeat ? formatTimeAgo(inst.last_heartbeat) : 'N/A'}
+                <div>模式: <span className="text-[#e6edf3]">
+                  {inst.mode}
                 </span></div>
               </div>
             </div>
@@ -188,10 +231,10 @@ export default function HubPage() {
       </div>
 
       {/* Key Metrics */}
-      {snapshot && (
+      {connected && (
         <>
           <h2 className="text-lg font-semibold text-[#e6edf3] flex items-center gap-2">
-            📊 {currentInstance?.name || 'wali-bytedance'} — 实时快照
+            📊 {currentInstance?.name || 'wali-bytedance'} — 聚合数据
           </h2>
           <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
             <StatCard
@@ -204,19 +247,19 @@ export default function HubPage() {
               icon="💰"
               label="累计花费"
               value={formatCost(totalCost)}
-              sub={`${periodDays} 天`}
+              sub={`${dailyCount} 天`}
             />
             <StatCard
               icon="📊"
               label="总 Tokens"
-              value={formatTokens(totals.totalTokens || 0)}
-              sub={`输入 ${formatTokens(totals.input || 0)} | 输出 ${formatTokens(totals.output || 0)}`}
+              value={formatTokens(totalTokens || 0)}
+              sub={''}
             />
             <StatCard
               icon="⏰"
               label="Cron 任务"
-              value={cronStatus?.jobs || cronJobs.length}
-              sub={cronStatus?.enabled ? '✅ 运行中' : '❌ 已停止'}
+              value={cronJobs.length}
+              sub={cronJobs.length > 0 ? '✅ 运行中' : '❌ 未知'}
             />
             <StatCard
               icon="🧩"
@@ -236,7 +279,7 @@ export default function HubPage() {
           {topModels.length > 0 && (
             <div className="bg-[#21262d] border border-[#30363d] rounded-xl p-5">
               <h3 className="text-sm font-semibold text-[#e6edf3] mb-4 flex items-center gap-2">
-                🧠 模型用量 Top 10（{periodDays}天累计花费）
+                🧠 模型用量 Top 10（{dailyCount}天累计花费）
               </h3>
               <div className="space-y-2">
                 {topModels.map((m, i) => {
@@ -264,13 +307,13 @@ export default function HubPage() {
           )}
 
           {/* Recent Sessions */}
-          {sessionList.length > 0 && (
+          {recentSessions.length > 0 && (
             <div className="bg-[#21262d] border border-[#30363d] rounded-xl p-5">
               <h3 className="text-sm font-semibold text-[#e6edf3] mb-4 flex items-center gap-2">
                 💬 最近会话 ({sessionCount})
               </h3>
               <div className="space-y-2">
-                {sessionList.slice(0, 12).map((s: any) => (
+                {recentSessions.slice(0, 12).map((s: any) => (
                   <div key={s.key} className="flex items-center gap-3 text-xs py-1 border-b border-[#30363d] last:border-0">
                     <span className={`px-1.5 py-0.5 rounded text-[10px] font-mono ${
                       s.kind === 'main' ? 'bg-blue-500/15 text-blue-400' :

@@ -1,7 +1,7 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import { fetchStats, StatsData, VerifyReport } from '@/lib/api';
+import { useState } from 'react';
+import { useAgentState } from '@/lib/console-provider';
 
 // Simple markdown renderer (basic subset)
 function renderMarkdown(content: string): string {
@@ -35,35 +35,12 @@ function resultBadge(result: string): { text: string; className: string } {
 }
 
 export default function VerifyPage() {
-  const [stats, setStats] = useState<StatsData | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [selectedReport, setSelectedReport] = useState<VerifyReport | null>(null);
+  const agent = useAgentState('main');
+  const [selectedReport, setSelectedReport] = useState<any | null>(null);
 
-  useEffect(() => {
-    let cancelled = false;
-    async function load() {
-      const data = await fetchStats();
-      if (cancelled) return;
-      if (data) setStats(data);
-      setLoading(false);
-    }
-    load();
-    const interval = setInterval(load, 30_000);
-    return () => { cancelled = true; clearInterval(interval); };
-  }, []);
+  const verifyReports: any[] = (agent as any)?.verify_reports || (agent as any)?.wali_status?.verify_reports || [];
 
-  const verifyReports: VerifyReport[] = stats?.wali_status?.verify_reports || [];
-
-  if (loading && !stats) {
-    return (
-      <div className="flex items-center justify-center min-h-[60vh]">
-        <div className="text-center">
-          <div className="w-8 h-8 border-2 border-purple-500 border-t-transparent rounded-full animate-spin mx-auto mb-4" />
-          <p className="text-[#8b949e] text-sm">加载中...</p>
-        </div>
-      </div>
-    );
-  }
+  // WebSocket 实时推送，无需轮询
 
   return (
     <div className="space-y-6">

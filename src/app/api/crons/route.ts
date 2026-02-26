@@ -76,9 +76,7 @@ export async function GET() {
     return NextResponse.json(crons);
   } catch (error) {
     console.error('Failed to fetch from OpenClaw API:', error);
-    return NextResponse.json(
-      { error: 'Failed to fetch cron data' },
-      { status: 500 }
-    );
+    // 构建阶段或后端不可用时返回空数据以保证导出成功
+    return NextResponse.json([]);
   }
 }

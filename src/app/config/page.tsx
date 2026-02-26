@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback } from 'react';
-import { useGateway } from '@/lib/gateway-provider';
+import { useConsole } from '@/lib/console-provider';
 import Card from '@/components/Card';
 
 interface ConfigSchema {
@@ -15,7 +15,7 @@ interface ConfigSchema {
 }
 
 export default function ConfigPage() {
-  const { connected, request } = useGateway();
+  const { connected, command } = useConsole();
   const [config, setConfig] = useState<Record<string, unknown>>({});
   const [originalConfig, setOriginalConfig] = useState<Record<string, unknown>>({});
   const [schema, setSchema] = useState<ConfigSchema | null>(null);
@@ -36,13 +36,13 @@ export default function ConfigPage() {
         setError(null);
 
         // Load config
-        const configResult = await request<Record<string, unknown>>('config.get', {});
+        const configResult = await command<Record<string, unknown>>('main', 'config.get', {});
         setConfig(configResult || {});
         setOriginalConfig(configResult || {});
 
         // Load schema
         try {
-          const schemaResult = await request<ConfigSchema>('config.schema', {});
+          const schemaResult = await command<ConfigSchema>('main', 'config.schema', {});
           setSchema(schemaResult);
         } catch {
           // Schema is optional
@@ -56,7 +56,7 @@ export default function ConfigPage() {
     }
 
     loadConfig();
-  }, [connected, request]);
+  }, [connected, command]);
 
   // Check if config has changed
   const hasChanges = JSON.stringify(config) !== JSON.stringify(originalConfig);
@@ -93,7 +93,7 @@ export default function ConfigPage() {
       setError(null);
       setSuccess(null);
 
-      await request('config.set', { config });
+      await command('main', 'config.set', { config });
       setOriginalConfig(config);
       setSuccess('Configuration saved successfully');
     } catch (err) {
@@ -110,7 +110,7 @@ export default function ConfigPage() {
       setError(null);
       setSuccess(null);
 
-      await request('config.apply', {});
+      await command('main', 'config.apply', {});
       setSuccess('Configuration applied. Gateway is reloading...');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to apply config');

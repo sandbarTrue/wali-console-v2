@@ -1,5 +1,34 @@
 import { ModelInfo, BrainStatus } from '@/types';
-import { StatsData, ModelStats } from './api';
+
+// 轻量类型定义，避免依赖旧的 api.ts
+interface TimePeriodStats {
+  calls: number;
+  input_tokens: number;
+  output_tokens: number;
+  cost?: number;
+}
+
+interface ModelStats {
+  calls: number;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens?: number;
+  cost: number;
+  today: TimePeriodStats;
+  week: TimePeriodStats;
+  month: TimePeriodStats;
+}
+
+interface BrainStatusData {
+  currentBrain: string;
+  requestCount: { primary: number; backup: number };
+  lastSwitchTime: string;
+}
+
+interface StatsData {
+  models: Record<string, ModelStats>;
+  brain_status: BrainStatusData | null;
+}
 
 // Display name mapping from API model keys
 const MODEL_DISPLAY: Record<string, { name: string; color: string; priority: number }> = {

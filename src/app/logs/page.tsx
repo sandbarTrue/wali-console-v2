@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { useGateway } from '@/lib/gateway-provider';
+import { useConsole } from '@/lib/console-provider';
 import Card from '@/components/Card';
 
 interface LogEntry {
@@ -25,54 +25,73 @@ const LOG_LEVELS: { value: LogLevel; label: string; color: string }[] = [
 const MAX_LOGS = 1000;
 
 export default function LogsPage() {
-  const { client, connected, request } = useGateway();
+  const { connected, command } = useConsole();
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [levelFilter, setLevelFilter] = useState<LogLevel>('all');
-  const [isSubscribed, setIsSubscribed] = useState(false);
   const [autoScroll, setAutoScroll] = useState(true);
+  const [cursor, setCursor] = useState<string | number | null>(null);
+  const [loading, setLoading] = useState(true);
   const logsEndRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
-  const unsubscribeRef = useRef<(() => void) | null>(null);
 
-  // Subscribe to logs
+  // Poll logs.tail and parse JSON lines
   useEffect(() => {
-    if (!connected || !client) return;
+    if (!connected) return;
 
-    async function subscribe() {
+    let stopped = false;
+
+    function parseLine(line: string, idx: number): LogEntry | null {
       try {
-        // First call logs.tail to start streaming
-        await request('logs.tail', { follow: true });
-
-        // Then subscribe to log events
-        const handler = (payload: unknown) => {
-          const log = payload as LogEntry;
-          setLogs(prev => {
-            const newLogs = [...prev, log];
-            // Keep only last MAX_LOGS entries
-            if (newLogs.length > MAX_LOGS) {
-              return newLogs.slice(-MAX_LOGS);
-            }
-            return newLogs;
-          });
+        const obj = JSON.parse(line);
+        const meta = obj._meta || {};
+        const date = meta.date || new Date().toISOString();
+        const levelName = (meta.logLevelName || 'INFO').toLowerCase();
+        const msg = obj['0'] ?? '';
+        const source = meta.path?.fileName || meta.path?.file || undefined;
+        return {
+          id: `${date}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
+          timestamp: date,
+          level: (['debug','info','warn','error'].includes(levelName) ? levelName : 'info') as 'debug' | 'info' | 'warn' | 'error',
+          message: typeof msg === 'string' ? msg : JSON.stringify(msg),
+          source,
         };
-
-        unsubscribeRef.current = client!.on('log', handler);
-        setIsSubscribed(true);
-      } catch (err) {
-        console.error('Failed to subscribe to logs:', err);
+      } catch (e) {
+        // Fallback: treat raw line as info
+        return {
+          id: `${Date.now()}-${idx}`,
+          timestamp: new Date().toISOString(),
+          level: 'info',
+          message: line,
+        } as LogEntry;
       }
     }
 
-    subscribe();
-
-    return () => {
-      if (unsubscribeRef.current) {
-        unsubscribeRef.current();
-        unsubscribeRef.current = null;
+    async function load(initial = false) {
+      try {
+        const params: any = initial ? { limit: 100 } : { cursor, limit: 50 };
+        const result: any = await command('main', 'logs.tail', params);
+        const lines: string[] = result?.lines || [];
+        const nextCursor = result?.cursor ?? null;
+        if (lines.length > 0) {
+          const entries: LogEntry[] = lines.map((ln, i) => parseLine(ln, i)).filter((e): e is LogEntry => !!e);
+          setLogs(prev => {
+            const merged = [...prev, ...entries];
+            return merged.length > MAX_LOGS ? merged.slice(-MAX_LOGS) : merged;
+          });
+        }
+        if (nextCursor !== null && nextCursor !== undefined) setCursor(nextCursor);
+      } catch (err) {
+        console.error('logs.tail failed:', err);
+      } finally {
+        setLoading(false);
       }
-      setIsSubscribed(false);
-    };
-  }, [connected, client, request]);
+    }
+
+    // initial load
+    load(true);
+    const timer = setInterval(() => !stopped && load(false), 4000);
+    return () => { stopped = true; clearInterval(timer); };
+  }, [connected, command, cursor]);
 
   // Auto-scroll handler
   const handleScroll = useCallback(() => {
@@ -144,18 +163,18 @@ export default function LogsPage() {
         <div>
           <h1 className="text-2xl font-bold text-white">📜 日志查看器</h1>
           <p className="text-sm text-[#8b949e] mt-1">
-            {filteredLogs.length} 条日志 · {isSubscribed ? '实时订阅中' : '未连接'}
+            {filteredLogs.length} 条日志 · {connected ? '已连接' : '未连接'}
           </p>
         </div>
         <div className="flex items-center gap-2">
           {/* Connection indicator */}
           <div className={`inline-flex items-center gap-1.5 px-2 py-1 rounded text-xs ${
-            isSubscribed
+            connected
               ? 'bg-green-500/10 text-green-400 border border-green-500/30'
               : 'bg-red-500/10 text-red-400 border border-red-500/30'
           }`}>
-            <span className={`w-1.5 h-1.5 rounded-full ${isSubscribed ? 'bg-green-400' : 'bg-red-400'}`} />
-            {isSubscribed ? 'Live' : 'Disconnected'}
+            <span className={`w-1.5 h-1.5 rounded-full ${connected ? 'bg-green-400' : 'bg-red-400'}`} />
+            {connected ? 'Live' : 'Disconnected'}
           </div>
         </div>
       </div>

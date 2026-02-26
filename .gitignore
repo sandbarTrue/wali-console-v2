@@ -5,3 +5,6 @@ tsconfig.tsbuildinfo
 .vercel/
 .claude/
 *.log
+
+.env.local
+.cache/

@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import './globals.css';
 import Sidebar from '@/components/Sidebar';
-import { HubProvider } from '@/lib/hub-provider';
+import { ConsoleProvider } from '@/lib/console-provider';
 
 export const metadata: Metadata = {
   title: '瓦力控制台 - 搞钱看板',
@@ -16,14 +16,14 @@ export default function RootLayout({
   return (
     <html lang="zh-CN">
       <body className="flex min-h-screen">
-        <HubProvider>
+        <ConsoleProvider>
           <Sidebar />
           <main className="flex-1 min-h-screen overflow-auto md:ml-0">
             <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 pt-16 md:pt-8">
               {children}
             </div>
           </main>
-        </HubProvider>
+        </ConsoleProvider>
       </body>
     </html>
   );

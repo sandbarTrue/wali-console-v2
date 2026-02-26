@@ -7,12 +7,9 @@ import DataSourceBadge from '@/components/DataSourceBadge';
 import AgentStatus from '@/components/AgentStatus';
 import ModelRanking from '@/components/ModelRanking';
 import CostOverview from '@/components/CostOverview';
-import { defaultModels, defaultBrainStatus } from '@/data/models';
-import { fetchStats, connectSSE, StatsData, WaliExecution } from '@/lib/api';
-import { transformModels, transformBrainStatus, getTopModels } from '@/lib/transform';
 import { ModelInfo, BrainStatus } from '@/types';
 import ActiveTasksCard from '@/components/ActiveTasksCard';
-import { useGateway, useGatewayEvent } from '@/lib/gateway-provider';
+import { useConsole, useAgentState } from '@/lib/console-provider';
 
 function formatTokens(n: number): string {
   if (n >= 1000000) return (n / 1000000).toFixed(1) + 'M';
@@ -95,191 +92,126 @@ const HOME_VENDOR_GROUPS: HomeVendorGroup[] = [
 ];
 
 export default function Dashboard() {
-  const { connected, request } = useGateway();
-  const [stats, setStats] = useState<StatsData | null>(null);
+  const { connected, command } = useConsole();
+  const agent = useAgentState('main');
   const [isLive, setIsLive] = useState(false);
   const [loading, setLoading] = useState(true);
   const [now, setNow] = useState(() => Date.now());
-  const [sseFailed, setSseFailed] = useState(false);
-  const [dataSource, setDataSource] = useState<'gateway' | 'sse' | 'polling' | null>(null);
-  const pollingRef = useRef<NodeJS.Timeout | null>(null);
 
-  // Gateway data loading
+  // 实时数据 state
+  const [costData, setCostData] = useState<any>(null);
+  const [usageData, setUsageData] = useState<any>(null);
+  const [modelsList, setModelsList] = useState<any[]>([]);
+
+  // 从 Hub 拉取实时数据
   useEffect(() => {
     if (!connected) return;
 
-    async function loadFromGateway() {
+    async function loadData() {
       try {
-        // Try to load from Gateway WebSocket
-        const [modelsResult, usageResult, sessionsResult, cronResult, skillsResult] = await Promise.all([
-          request<{ models: unknown[] }>('models.list', {}).catch(() => null),
-          request<{ cost: number; today: number; week: number; month: number }>('usage.cost', {}).catch(() => null),
-          request<{ sessions: unknown[] }>('sessions.list', {}).catch(() => null),
-          request<{ jobs: unknown[] }>('cron.status', {}).catch(() => null),
-          request<{ skills: unknown[] }>('skills.status', {}).catch(() => null),
+        const [cost, usage, models] = await Promise.all([
+          command<any>('main', 'usage.cost', {}).catch(() => null),
+          command<any>('main', 'usage.status', {}).catch(() => null),
+          command<any>('main', 'models.list', {}).catch(() => null),
         ]);
-
-        // If we got data from gateway, use it
-        if (modelsResult || usageResult) {
-          setDataSource('gateway');
-          setIsLive(true);
-          setLoading(false);
-          // Note: Gateway data structure may differ from stats.json
-          // For now, we'll still use the HTTP API for detailed stats
-          // but mark that we have a gateway connection
-        }
+        if (cost) setCostData(cost);
+        if (usage) setUsageData(usage);
+        if (models?.models) setModelsList(models.models);
+        setIsLive(true);
+        setLoading(false);
       } catch (err) {
-        console.error('Gateway load failed:', err);
+        console.error('Hub data load failed:', err);
+        setLoading(false);
       }
     }
 
-    loadFromGateway();
-  }, [connected, request]);
+    loadData();
+    // 每 30 秒刷新
+    const timer = setInterval(loadData, 30000);
+    return () => clearInterval(timer);
+  }, [connected, command]);
 
-  // Fallback to SSE/HTTP polling
+  // Agent 状态辅助
   useEffect(() => {
-    let cancelled = false;
-    let cleanup: (() => void) | null = null;
-
-    async function load() {
-      const data = await fetchStats();
-      if (cancelled) return;
-      if (data) {
-        setStats(data);
-        if (!dataSource) {
-          setIsLive(true);
-          setDataSource('polling');
-        }
-      }
+    if (agent?.agent_status?.gateway_connected || agent?._meta?.online) {
+      setIsLive(true);
       setLoading(false);
     }
-
-    // If not connected via gateway, try SSE
-    if (!connected && !dataSource) {
-      // 优先尝试 SSE
-      const sseToken = 'default';
-      cleanup = connectSSE(sseToken, (data) => {
-        setStats(data);
-        setIsLive(true);
-        setDataSource('sse');
-        setLoading(false);
-      });
-
-      // SSE 失败时降级到轮询
-      setTimeout(() => {
-        if (!isLive && !cancelled && !dataSource) {
-          setSseFailed(true);
-          if (cleanup) cleanup();
-          load();
-          pollingRef.current = setInterval(load, 30_000);
-        }
-      }, 3000);
-
-      // 首次加载
-      load();
-    } else {
-      // Still load stats from HTTP for detailed data
-      load();
-      pollingRef.current = setInterval(load, 30_000);
-    }
-
-    return () => {
-      cancelled = true;
-      if (cleanup) cleanup();
-      if (pollingRef.current) clearInterval(pollingRef.current);
-    };
-  }, [connected, dataSource, isLive]);
-
-  // Listen to health events from Gateway
-  useGatewayEvent<{ uptime: number; memory: { used: number; total: number }; connections: number }>('health', (payload) => {
-    // Health events indicate gateway is alive
-    if (dataSource !== 'gateway') {
-      setDataSource('gateway');
-      setIsLive(true);
-    }
-  });
+  }, [agent]);
 
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 30_000);
     return () => clearInterval(timer);
   }, []);
 
-  // Transform data
-  const models: ModelInfo[] = isLive && stats ? transformModels(stats) : defaultModels;
-  const topModels = isLive && stats ? getTopModels(models, 6) : defaultModels;
-  const brainStatus: BrainStatus = isLive && stats ? transformBrainStatus(stats) : defaultBrainStatus;
+  // ========== 从 usage.cost 提取费用数据 ==========
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayData = costData?.daily?.find((d: any) => d.date === todayStr);
+  const totalCostToday = todayData?.totalCost || 0;
+  const totalTokensToday = todayData?.totalTokens || 0;
 
-  // Get merged models from stats (if available)
-  const mergedModels: ModelInfo[] = isLive && stats && (stats as any).merged_models
-    ? (stats as any).merged_models.map((m: any) => ({
-        name: m.displayName || m.name || m.id,
-        status: 'healthy' as const,
-        tokensUsedToday: (m.today?.input_tokens || 0) + (m.today?.output_tokens || 0),
-        tokensUsedWeek: (m.week?.input_tokens || 0) + (m.week?.output_tokens || 0),
-        tokensUsedMonth: (m.month?.input_tokens || 0) + (m.month?.output_tokens || 0),
-        avgResponseTime: 0,
-        successRate: 100,
-        color: m.color || '#6366f1',
-        _apiKey: m.name,
-        _calls: m.calls || 0,
-        _callsToday: m.today?.calls || 0,
-        _callsWeek: m.week?.calls || 0,
-        _callsMonth: m.month?.calls || 0,
-        _inputTokens: m.input_tokens || 0,
-        _outputTokens: m.output_tokens || 0,
-        _cost: m.cost || 0,
-        _costToday: m.today?.cost || 0,
-        _costWeek: m.week?.cost || 0,
-        _costMonth: m.month?.cost || 0,
-        _subModels: m.subModels || [],
-      }))
-    : topModels;
+  // 本周：最近 7 天
+  const weekDays = costData?.daily?.slice(-7) || [];
+  const totalCostWeek = weekDays.reduce((s: number, d: any) => s + (d.totalCost || 0), 0);
 
-  // Calculate costs
-  const totalCostToday = isLive
-    ? mergedModels.reduce((sum, m) => sum + (m._costToday || 0), 0)
-    : 0;
-  const totalCostWeek = isLive
-    ? mergedModels.reduce((sum, m) => sum + (m._costWeek || 0), 0)
-    : 0;
-  const totalCostMonth = isLive
-    ? mergedModels.reduce((sum, m) => sum + (m._costMonth || 0), 0)
-    : 0;
+  // 本月：所有 daily 数据
+  const totalCostMonth = costData?.totals?.totalCost || 0;
+  const totalTokensMonth = costData?.totals?.totalTokens || 0;
 
-  const totalCallsToday = isLive
-    ? mergedModels.reduce((sum, m) => sum + (m._callsToday || 0), 0)
-    : 0;
-  const totalCallsMonth = isLive
-    ? mergedModels.reduce((sum, m) => sum + (m._callsMonth || 0), 0)
-    : 0;
+  // 调用次数（用 sessions 列表估算）
+  const sessionCount = (agent?.sessions as any[])?.length || 0;
+  const cronCount = (agent?.crons as any[])?.length || 0;
 
-  // 从 wali_status.tasks 获取业务任务
-  const waliTasks = stats?.wali_status?.tasks as any;
-  const tasksTotal = waliTasks?.total || 0;
-  const tasksCompleted = waliTasks?.completed || 0;
-  const tasksActive = waliTasks?.active || 0;
-  const businessTasks = waliTasks?.tasks || [];
+  // ========== 大脑状态 ==========
+  const brainStatus: BrainStatus = {
+    primary: 'Claude Opus 4',
+    backup: 'Claude Sonnet 4.5',
+    switchCount: modelsList.length,
+    lastSwitch: new Date().toISOString(),
+    history: [],
+  };
 
-  // 从 wali_status.executions 获取最近执行记录
-  // 首页只展示有意义的执行记录：最近成功的 + 最新 1 条（无论状态）
-  const allExecs: WaliExecution[] = stats?.wali_status?.executions || [];
-  const latestExec = allExecs[0]; // 最新的一条
-  const successExecs = allExecs.filter(e => e.status === 'success').slice(0, 4);
-  // 合并去重
-  const executions: WaliExecution[] = latestExec && latestExec.status !== 'success'
-    ? [latestExec, ...successExecs].slice(0, 5)
-    : successExecs.slice(0, 5);
+  // ========== 模型列表 ==========
+  const topModels: ModelInfo[] = modelsList.slice(0, 8).map((m: any) => ({
+    name: m.name || m.id,
+    status: 'healthy' as const,
+    tokensUsedToday: 0,
+    tokensUsedWeek: 0,
+    tokensUsedMonth: 0,
+    avgResponseTime: 0,
+    successRate: 100,
+    color: '#6366f1',
+    _apiKey: m.id,
+    _calls: 0,
+    _callsToday: 0,
+    _callsWeek: 0,
+    _callsMonth: 0,
+    _inputTokens: 0,
+    _outputTokens: 0,
+    _cost: 0,
+    _costToday: 0,
+    _costWeek: 0,
+    _costMonth: 0,
+    _subModels: [],
+  }));
+  const mergedModels = topModels;
 
-  const allHealthy = topModels.every(m => m.status === 'healthy');
-  const anyDown = topModels.some(m => m.status === 'down');
-  const healthStatus = anyDown ? 'down' : allHealthy ? 'healthy' : 'degraded';
-  const healthLabel = anyDown ? '异常' : allHealthy ? '正常' : '部分降级';
-  const healthColor = anyDown ? 'text-red-400' : allHealthy ? 'text-green-400' : 'text-yellow-400';
+  // ========== 任务数据 ==========
+  const agentTasks = (agent?.tasks as any[]) || [];
+  const tasksTotal = agentTasks.length || 0;
+  const tasksCompleted = agentTasks.filter((t: any) => t.status === 'done' || t.status === 'completed' || t.status === 'verified' || t.status === 'notified').length;
+  const tasksActive = agentTasks.filter((t: any) => t.status === 'active' || t.status === 'executing').length;
+  const businessTasks = agentTasks;
+  const executions: any[] = [];
+
+  const healthStatus = isLive ? 'healthy' : 'down';
+  const healthLabel = isLive ? '正常' : '异常';
+  const healthColor = isLive ? 'text-green-400' : 'text-red-400';
 
   // Group models by vendor for the cards section
   function getGroupModels(group: HomeVendorGroup): ModelInfo[] {
     return group.modelKeys
-      .map(key => models.find(m => m._apiKey === key))
+      .map(key => mergedModels.find(m => m._apiKey === key))
       .filter((m): m is ModelInfo => m !== null && m !== undefined && ((m._calls || 0) > 0 || m.tokensUsedMonth > 0));
   }
 
@@ -297,10 +229,10 @@ export default function Dashboard() {
   return (
     <div className="space-y-8">
       {/* Agent Status - using new component */}
-      <AgentStatus stats={stats} isLive={isLive} />
+      <AgentStatus isLive={isLive} />
 
       {/* Active Tasks Card - 活跃任务快览 */}
-      <ActiveTasksCard stats={stats} isLive={isLive} />
+      <ActiveTasksCard isLive={isLive} />
 
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
@@ -309,7 +241,7 @@ export default function Dashboard() {
           <p className="text-sm text-[#8b949e] mt-1">实时监控 AI Agent 运营状态</p>
         </div>
         <div className="flex items-center gap-3">
-          <DataSourceBadge isLive={isLive} generatedAt={stats?.generated_at} />
+          <DataSourceBadge isLive={isLive} generatedAt={agent?._meta?.last_update ? new Date(agent._meta.last_update).toISOString() : undefined} />
           <StatusDot status={healthStatus} size="md" />
           <span className={`text-sm font-medium ${healthColor}`}>
             系统{healthLabel}
@@ -320,14 +252,12 @@ export default function Dashboard() {
       {/* Stats Overview - 4 cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <Card>
-          <div className="text-[#8b949e] text-xs font-medium uppercase tracking-wider">
-            {isLive ? '今日调用' : '活跃模型'}
-          </div>
+          <div className="text-[#8b949e] text-xs font-medium uppercase tracking-wider">今日 Tokens</div>
           <div className="text-3xl font-bold text-white mt-2">
-            {isLive ? totalCallsToday.toLocaleString() : topModels.length}
+            {formatTokens(totalTokensToday)}
           </div>
           <div className="text-xs text-[#6e7681] mt-1">
-            {isLive ? `本月 ${totalCallsMonth.toLocaleString()} 次` : `主: ${brainStatus.primary.split(' ')[0]}`}
+            本月 {formatTokens(totalTokensMonth)} · {sessionCount} 会话 · {cronCount} Cron
           </div>
         </Card>
         <Card>
@@ -338,16 +268,16 @@ export default function Dashboard() {
           </div>
         </Card>
         <Card>
-          <div className="text-[#8b949e] text-xs font-medium uppercase tracking-wider">模型状态</div>
-          <div className="flex items-center gap-1 mt-2 flex-wrap">
-            {topModels.slice(0, 4).map(m => (
-              <div key={m.name} className="flex items-center gap-1 mr-3">
+          <div className="text-[#8b949e] text-xs font-medium uppercase tracking-wider">可用模型</div>
+          <div className="text-3xl font-bold text-white mt-2">{modelsList.length}</div>
+          <div className="flex items-center gap-1 mt-1 flex-wrap">
+            {topModels.slice(0, 3).map(m => (
+              <div key={m.name} className="flex items-center gap-1 mr-2">
                 <StatusDot status={m.status} />
-                <span className="text-xs text-[#8b949e]">{m.name.split(' ')[0]}</span>
+                <span className="text-[10px] text-[#8b949e]">{m.name.split(' ')[0]}</span>
               </div>
             ))}
           </div>
-          <div className={`text-xs mt-2 ${healthColor}`}>全部{healthLabel}</div>
         </Card>
         <Card>
           <div className="text-[#8b949e] text-xs font-medium uppercase tracking-wider">任务进度</div>
@@ -355,7 +285,7 @@ export default function Dashboard() {
             {tasksTotal > 0 ? `${tasksCompleted}/${tasksTotal}` : '—'}
           </div>
           <div className="text-xs text-[#6e7681] mt-1">
-            {stats?.wali_status?.currentTask || '无活跃任务'}
+            {businessTasks.find((t: any) => t.status === 'active')?.title || '无活跃任务'}
           </div>
         </Card>
       </div>
@@ -465,21 +395,17 @@ export default function Dashboard() {
             </div>
             <div className="text-white">
               共 <span className="text-2xl font-bold">{brainStatus.switchCount}</span> {isLive ? '次请求' : '次'}
-              {isLive && stats?.brain_status?.lastSwitchTime && (
-                <span className="text-xs text-[#6e7681] ml-2">
-                  最后切换: {new Date(stats.brain_status.lastSwitchTime).toLocaleDateString('zh-CN')}
-                </span>
-              )}
+              
             </div>
           </div>
         </div>
       </Card>
 
       {/* Model Ranking - using new component */}
-      <ModelRanking models={mergedModels} title="模型用量排行" maxItems={6} />
+      {mergedModels.length > 0 && <ModelRanking models={mergedModels} title="模型用量排行" maxItems={6} />}
 
       {/* Cost Overview - using new component */}
-      <CostOverview models={mergedModels} isLive={isLive} />
+      {mergedModels.length > 0 && <CostOverview models={mergedModels} isLive={isLive} />}
     </div>
   );
 }

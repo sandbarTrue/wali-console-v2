@@ -2,10 +2,9 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { StatsData } from '@/lib/api';
+import { useAgentState } from '@/lib/console-provider';
 
 interface AgentStatusProps {
-  stats: StatsData | null;
   isLive: boolean;
 }
 
@@ -20,20 +19,20 @@ function formatTimeAgo(ts: string, now: number): string {
   return `${Math.floor(mins / 60)} 小时前`;
 }
 
-export default function AgentStatus({ stats, isLive }: AgentStatusProps) {
+export default function AgentStatus({ isLive }: AgentStatusProps) {
+  const agent = useAgentState('main');
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 30_000);
     return () => clearInterval(t);
   }, []);
 
-  if (!isLive || !stats) return null;
+  if (!isLive || !agent) return null;
 
-  const ws = stats.wali_status as any;
-  const tasks = ws?.tasks?.tasks || [];
+  // 任务数据：从 agentState.tasks 读取
+  const tasks = (agent.tasks as any[]) || [];
   const activeTasks = tasks.filter((t: any) => t.status === 'active');
-  const status = ws?.status || 'idle';
-  const isWorking = status === 'working';
+  const isWorking = activeTasks.length > 0;
 
   if (activeTasks.length === 0) {
     return (
@@ -74,7 +73,7 @@ export default function AgentStatus({ stats, isLive }: AgentStatusProps) {
                   </span>
                 </div>
                 <span className="text-[11px] text-[#6e7681] whitespace-nowrap">
-                  {stats.generated_at && `${formatTimeAgo(stats.generated_at, now)}更新`}
+                  {agent?._meta?.last_update ? `${formatTimeAgo(new Date(agent._meta.last_update).toISOString(), now)}更新` : ''}
                 </span>
               </div>
 
@@ -94,10 +93,7 @@ export default function AgentStatus({ stats, isLive }: AgentStatusProps) {
                 {manualCount > 0 && (
                   <span className="text-[#6e7681]">✅ {doneManual}/{manualCount} 完成</span>
                 )}
-                <Link
-                  href="/tasks/"
-                  className="text-blue-400 hover:text-blue-300 text-[11px] ml-auto"
-                >
+                <Link href="/tasks/" className="text-blue-400 hover:text-blue-300 text-[11px] ml-auto">
                   查看详情 →
                 </Link>
               </div>

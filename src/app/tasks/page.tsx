@@ -1,7 +1,7 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import { fetchStats, fetchTasksOnly, startBackgroundSync, StatsData, BusinessTask, ExecutionDetail, VerifyReport } from '@/lib/api';
+import { useState } from 'react';
+import { useConsole, useAgentState } from '@/lib/console-provider';
 
 // ========== Helper Functions ==========
 
@@ -85,7 +85,7 @@ function stepStatusIcon(state: string): string {
 // ========== Components ==========
 
 // L3 步骤列表组件
-function StepsList({ steps }: { steps: ExecutionDetail['steps'] }) {
+function StepsList({ steps }: { steps: any[] }) {
   if (!steps || steps.length === 0) return null;
 
   const completed = steps.filter(s => s.state === 'completed').length;
@@ -113,7 +113,7 @@ function StepsList({ steps }: { steps: ExecutionDetail['steps'] }) {
 }
 
 // L2 执行记录卡片组件
-function ExecutionCard({ exec, defaultOpen = false }: { exec: ExecutionDetail; defaultOpen?: boolean }) {
+function ExecutionCard({ exec, defaultOpen = false }: { exec: any; defaultOpen?: boolean }) {
   const [open, setOpen] = useState(defaultOpen);
   const st = execStatusStyle(exec.status);
   const hasSteps = exec.steps && exec.steps.length > 0;
@@ -189,19 +189,19 @@ function TaskCard({
   isSelected,
   onClick
 }: {
-  task: BusinessTask;
+  task: any;
   isSelected: boolean;
   onClick: () => void;
 }) {
   const st = statusLabel(task.status);
   const execDetails = task.executionDetails || [];
-  const activeExecs = execDetails.filter(e => e.status !== 'skipped');
+  const activeExecs = (execDetails as any[]).filter((e: any) => e.status !== 'skipped');
   const totalExecs = activeExecs.length;
-  const successExecs = activeExecs.filter(e => e.status === 'success').length;
-  const failedExecs = activeExecs.filter(e => e.status === 'failed').length;
-  const skippedExecs = execDetails.filter(e => e.status === 'skipped').length;
-  const totalSteps = execDetails.reduce((sum, e) => sum + (e.steps?.length || 0), 0);
-  const completedSteps = execDetails.reduce((sum, e) => sum + (e.steps?.filter(s => s.state === 'completed')?.length || 0), 0);
+  const successExecs = activeExecs.filter((e: any) => e.status === 'success').length;
+  const failedExecs = activeExecs.filter((e: any) => e.status === 'failed').length;
+  const skippedExecs = (execDetails as any[]).filter((e: any) => e.status === 'skipped').length;
+  const totalSteps = (execDetails as any[]).reduce((sum: number, e: any) => sum + (e.steps?.length || 0), 0);
+  const completedSteps = (execDetails as any[]).reduce((sum: number, e: any) => sum + (e.steps?.filter((s: any) => s.state === 'completed')?.length || 0), 0);
 
   return (
     <div
@@ -241,13 +241,13 @@ function TaskCard({
 }
 
 // 工作流进度条组件
-function WorkflowProgressBar({ task }: { task: BusinessTask }) {
+function WorkflowProgressBar({ task }: { task: any }) {
   const execDetails = task.executionDetails || [];
 
   // 计算工作流阶段状态
   const hasProposal = !!task.proposal;
   const hasExecutions = execDetails.length > 0;
-  const allSuccess = hasExecutions && execDetails.every(e => e.status === 'success');
+  const allSuccess = hasExecutions && (execDetails as any[]).every((e: any) => e.status === 'success');
   const isDone = task.status === 'done' || task.status === 'notified' || task.status === 'verified';
 
   const stageConfig = [
@@ -345,7 +345,7 @@ function DispatchPriorityCard() {
 }
 
 // 验收报告卡片组件
-function VerifyReportsCard({ reports }: { reports: VerifyReport[] }) {
+function VerifyReportsCard({ reports }: { reports: any[] }) {
   const [expandedIndex, setExpandedIndex] = useState<number | null>(null);
 
   if (!reports || reports.length === 0) return null;
@@ -414,50 +414,11 @@ function VerifyReportsCard({ reports }: { reports: VerifyReport[] }) {
 // ========== Main Page ==========
 
 export default function TasksPage() {
-  const [stats, setStats] = useState<StatsData | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const { connected } = useConsole();
+  const agentState = useAgentState('main');
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
 
-  useEffect(() => {
-    let cancelled = false;
-    let retryCount = 0;
-
-    async function load() {
-      // fetchTasksOnly() loads only task data (~50KB) for fast initial load
-      const data = await fetchTasksOnly();
-      if (cancelled) return;
-      if (data) {
-        setStats(data);
-        setError(null);
-        retryCount = 0;
-        setLoading(false);
-      } else if (!stats) {
-        retryCount++;
-        if (retryCount <= 3) {
-          setTimeout(load, 2000);
-          return;
-        }
-        setError('数据加载失败，请刷新页面重试');
-        setLoading(false);
-      }
-    }
-    load();
-
-    // Background sync every 30s — only pushes updates when data changed
-    const stopSync = startBackgroundSync((newData) => {
-      if (!cancelled) {
-        setStats(newData);
-        setError(null);
-      }
-    });
-
-    return () => { cancelled = true; stopSync(); };
-  }, []);
-
-  const waliStatus = stats?.wali_status as any;
-  const tasksResult = waliStatus?.tasks || null;
-  const tasks: BusinessTask[] = tasksResult?.tasks || [];
+  const tasks: any[] = (agentState?.tasks as any[]) || [];
 
   // Auto-select first active task
   const selectedTask = tasks.find(t => t.id === selectedTaskId) ||
@@ -467,41 +428,16 @@ export default function TasksPage() {
   const execDetails = selectedTask?.executionDetails || [];
 
   // Stats (exclude skipped from counts)
-  const activeExecDetails = execDetails.filter(e => e.status !== 'skipped');
+  const activeExecDetails = (execDetails as any[]).filter((e: any) => e.status !== 'skipped');
   const totalExecs = activeExecDetails.length;
-  const successExecs = activeExecDetails.filter(e => e.status === 'success').length;
-  const totalCost = execDetails.reduce((sum, e) => sum + (e.cost_usd || 0), 0);
-  const totalDuration = execDetails.reduce((sum, e) => sum + (e.duration_ms || 0), 0);
+  const successExecs = activeExecDetails.filter((e: any) => e.status === 'success').length;
+  const totalCost = (execDetails as any[]).reduce((sum: number, e: any) => sum + (e.cost_usd || 0), 0);
+  const totalDuration = (execDetails as any[]).reduce((sum: number, e: any) => sum + (e.duration_ms || 0), 0);
   const cancelledCount = tasks.filter(t => t.status === 'cancelled' || t.status === 'terminated').length;
   const proposedCount = tasks.filter(t => t.status === 'proposed').length;
   const pendingCount = tasks.filter(t => t.status === 'pending_approval').length;
 
-  if (loading && !stats) {
-    return (
-      <div className="flex items-center justify-center min-h-[60vh]">
-        <div className="text-center">
-          <div className="w-8 h-8 border-2 border-purple-500 border-t-transparent rounded-full animate-spin mx-auto mb-4" />
-          <p className="text-[#8b949e] text-sm">加载中...</p>
-        </div>
-      </div>
-    );
-  }
-
-  if (error && !stats) {
-    return (
-      <div className="flex items-center justify-center min-h-[60vh]">
-        <div className="text-center">
-          <p className="text-red-400 text-sm mb-4">{error}</p>
-          <button
-            onClick={() => window.location.reload()}
-            className="px-4 py-2 bg-purple-600 hover:bg-purple-500 text-white rounded-lg text-sm"
-          >
-            🔄 重新加载
-          </button>
-        </div>
-      </div>
-    );
-  }
+  // WebSocket 实时推送，无轮询与后台同步
 
   return (
     <div className="space-y-6">
@@ -509,7 +445,7 @@ export default function TasksPage() {
       <div>
         <h1 className="text-2xl font-bold text-white">📋 任务看板</h1>
         <p className="text-sm text-[#8b949e] mt-1">
-          {tasksResult ? `${tasksResult.active || 0} 个进行中 · ${proposedCount > 0 ? `${proposedCount} 个已提案 · ` : ''}${pendingCount > 0 ? `${pendingCount} 个待审批 · ` : ''}${tasksResult.completed || 0} 个已完成${cancelledCount > 0 ? ` · ${cancelledCount} 个已终止` : ''} · 共 ${tasksResult.total || tasks.length} 个任务` : '加载中...'}
+          {`${tasks.filter((t: any) => t.status === 'active' || t.status === 'executing').length} 个进行中 · ${proposedCount > 0 ? `${proposedCount} 个已提案 · ` : ''}${pendingCount > 0 ? `${pendingCount} 个待审批 · ` : ''}${tasks.filter((t: any) => ['done','completed','verified','notified'].includes(t.status)).length} 个已完成${cancelledCount > 0 ? ` · ${cancelledCount} 个已终止` : ''} · 共 ${tasks.length} 个任务`}
         </p>
       </div>
 
@@ -610,7 +546,7 @@ export default function TasksPage() {
                 </div>
                 <div className="divide-y divide-[#21262d]">
                   {execDetails.length > 0 ? (
-                    execDetails.map((exec, idx) => (
+                    (execDetails as any[]).map((exec: any, idx: number) => (
                       <ExecutionCard key={exec.id} exec={exec} defaultOpen={idx === 0} />
                     ))
                   ) : (

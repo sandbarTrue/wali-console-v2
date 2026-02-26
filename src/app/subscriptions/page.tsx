@@ -1,10 +1,10 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import Card from '@/components/Card';
 import { defaultSubscriptions } from '@/data/subscriptions';
-import { fetchStats, StatsData } from '@/lib/api';
 import { Subscription } from '@/types';
+import { useAgentState } from '@/lib/console-provider';
 
 const statusStyles: Record<string, { label: string; color: string; bg: string }> = {
   active: { label: '付费', color: 'text-orange-400', bg: 'bg-orange-500/10 border-orange-500/30' },
@@ -54,7 +54,7 @@ function getProviderGroups(): ProviderGroup[] {
   return groups;
 }
 
-function ClaudeMaxCard({ stats }: { stats: StatsData }) {
+function ClaudeMaxCard({ stats }: { stats: any }) {
   return (
     <Card>
       <div className="flex items-start gap-4">
@@ -106,9 +106,9 @@ function ClaudeMaxCard({ stats }: { stats: StatsData }) {
               <div className="flex items-center justify-between text-[10px] mb-1">
                 <span className="text-[#6e7681]">📅 今日调用</span>
                 <span className="text-[#8b949e]">
-                  {Object.entries(stats.models)
+                  {Object.entries(((stats as any)?.models || {}))
                     .filter(([k]) => k.includes('claude') || k.includes('anthropic'))
-                    .reduce((a, [, m]) => a + (m.today?.calls || 0), 0).toLocaleString()} 次
+                    .reduce((a, [, m]) => a + (((m as any)?.today?.calls || 0)), 0).toLocaleString()} 次
                 </span>
               </div>
             </div>
@@ -117,9 +117,9 @@ function ClaudeMaxCard({ stats }: { stats: StatsData }) {
               <div className="flex items-center justify-between text-[10px] mb-1">
                 <span className="text-[#6e7681]">📞 总调用 / 会话</span>
                 <span className="text-[#8b949e]">
-                  {Object.entries(stats.models)
+                  {Object.entries(((stats as any)?.models || {}))
                     .filter(([k]) => k.includes('claude') || k.includes('anthropic'))
-                    .reduce((a, [, m]) => a + m.calls, 0).toLocaleString()} 次 · {stats.sessions?.total || 0} 会话
+                    .reduce((a, [, m]) => a + (((m as any)?.calls || 0)), 0).toLocaleString()} 次 · {((stats as any)?.sessions?.total || 0)} 会话
                 </span>
               </div>
             </div>
@@ -141,12 +141,12 @@ function ClaudeMaxCard({ stats }: { stats: StatsData }) {
   );
 }
 
-function ZhipuQuotaCard({ data }: { data: StatsData }) {
+function ZhipuQuotaCard({ data }: { data: any }) {
   const zq = data.zhipu_quota;
   if (!zq) return null;
 
-  const timeLimit = zq.limits?.find(l => l.type === 'TIME_LIMIT');
-  const tokenLimit = zq.limits?.find(l => l.type === 'TOKENS_LIMIT');
+  const timeLimit = zq.limits?.find((l: any) => l.type === 'TIME_LIMIT');
+  const tokenLimit = zq.limits?.find((l: any) => l.type === 'TOKENS_LIMIT');
   const sub = zq.subscription;
 
   return (
@@ -193,7 +193,7 @@ function ZhipuQuotaCard({ data }: { data: StatsData }) {
                 </div>
                 {timeLimit.usageDetails && timeLimit.usageDetails.length > 0 && (
                   <div className="flex gap-3 mt-1">
-                    {timeLimit.usageDetails.filter(d => d.usage > 0).map(d => (
+                    {timeLimit.usageDetails.filter((d: any) => d.usage > 0).map((d: any) => (
                       <span key={d.modelCode} className="text-[10px] text-[#6e7681]">
                         {d.modelCode}: {d.usage}次
                       </span>
@@ -289,21 +289,14 @@ function SubscriptionCard({ sub }: { sub: Subscription }) {
 }
 
 export default function SubscriptionsPage() {
-  const [stats, setStats] = useState<StatsData | null>(null);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    fetchStats().then(data => {
-      setStats(data);
-      setLoading(false);
-    });
-  }, []);
+  const agent = useAgentState('main');
+  const [loading] = useState(false);
 
   const paidCount = defaultSubscriptions.filter(s => s.status === 'active').length;
   const freeCount = defaultSubscriptions.filter(s => s.status === 'free').length;
 
-  const zhipuMonthlyCost = stats?.zhipu_quota?.subscription?.actualPrice
-    ? Math.round(stats.zhipu_quota.subscription.actualPrice / 3)
+  const zhipuMonthlyCost = (agent as any)?.zhipu_quota?.subscription?.actualPrice
+    ? Math.round(((agent as any).zhipu_quota.subscription.actualPrice) / 3)
     : 0;
   const totalMonthlyCost = 5 + zhipuMonthlyCost;
 
@@ -330,7 +323,7 @@ export default function SubscriptionsPage() {
             共 {defaultSubscriptions.length} 项服务 · {paidCount} 项付费 · {freeCount} 项免费
           </p>
         </div>
-        {!loading && <DataBadge live={!!stats} time={stats?.generated_at} />}
+        {!loading && <DataBadge live={!!agent} time={(agent as any)?._meta?.last_update ? new Date((agent as any)._meta?.last_update).toISOString() : undefined} />}
       </div>
 
       {/* Summary Cards */}
@@ -338,16 +331,16 @@ export default function SubscriptionsPage() {
         <Card>
           <div className="text-xs text-[#8b949e] uppercase tracking-wider">月度总支出</div>
           <div className="text-3xl font-bold text-orange-400 mt-2">
-            {stats?.zhipu_quota ? `~¥${totalMonthlyCost}` : '~$5'}
+            {(agent as any)?.zhipu_quota ? `~¥${totalMonthlyCost}` : '~$5'}
           </div>
           <div className="text-xs text-[#6e7681] mt-1">
-            {stats?.zhipu_quota ? `Spaceship $5 + 智谱 ¥${zhipuMonthlyCost}/月` : 'Spaceship 主机'}
+            {(agent as any)?.zhipu_quota ? `Spaceship $5 + 智谱 ¥${zhipuMonthlyCost}/月` : 'Spaceship 主机'}
           </div>
         </Card>
         <Card>
           <div className="text-xs text-[#8b949e] uppercase tracking-wider">API 费用 (累计)</div>
           <div className="text-3xl font-bold text-purple-400 mt-2">
-            {stats ? `$${Object.values(stats.models).reduce((a, m) => a + m.cost, 0).toFixed(0)}` : '按量'}
+            {(agent as any)?.models ? `$${(Object.values((agent as any).models || {}) as any[]).reduce((a, m: any) => a + (m.cost || 0), 0).toFixed(0)}` : '按量'}
           </div>
           <div className="text-xs text-[#6e7681] mt-1">Claude Opus 4.6 按量计费</div>
         </Card>
@@ -376,13 +369,13 @@ export default function SubscriptionsPage() {
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {/* Anthropic: show Claude Max real data first */}
-              {isAnthropic && stats?.claude_max && (
-                <ClaudeMaxCard stats={stats} />
+              {isAnthropic && (agent as any)?.claude_max && (
+                <ClaudeMaxCard stats={agent} />
               )}
 
               {/* Zhipu: show GLM Coding Pro real data first */}
-              {isZhipu && stats?.zhipu_quota && (
-                <ZhipuQuotaCard data={stats} />
+              {isZhipu && (agent as any)?.zhipu_quota && (
+                <ZhipuQuotaCard data={agent} />
               )}
 
               {/* Regular subscription cards */}

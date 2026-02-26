@@ -3,9 +3,8 @@
 import { useState, useEffect } from 'react';
 import Card from '@/components/Card';
 import StatusDot from '@/components/StatusDot';
-import { useGateway } from '@/lib/gateway-provider';
+import { useConsole } from '@/lib/console-provider';
 
-const STATS_API = 'https://junaitools.com/wali-api/stats.json';
 
 interface CronRun {
   id: string;
@@ -90,7 +89,7 @@ function getScheduleRaw(job: CronJob): string {
 }
 
 export default function CronsPage() {
-  const { connected, request } = useGateway();
+  const { connected, command } = useConsole();
   const [crons, setCrons] = useState<CronJob[]>([]);
   const [selectedCron, setSelectedCron] = useState<CronJob | null>(null);
   const [runs, setRuns] = useState<CronRun[]>([]);
@@ -101,14 +100,14 @@ export default function CronsPage() {
   const [dataSource, setDataSource] = useState<'gateway' | 'http'>('http');
   const [triggering, setTriggering] = useState<string | null>(null);
 
-  // Load crons - prefer Gateway, fallback to HTTP
+  // Load crons - 通过 Gateway 获取（移除 HTTP 回退）
   useEffect(() => {
     let cancelled = false;
 
     async function loadFromGateway() {
       if (!connected) return false;
       try {
-        const result = await request<{ jobs: CronJob[] }>('cron.list', {});
+        const result = await command<{ jobs: CronJob[] }>('main', 'cron.list', { includeDisabled: true });
         if (result?.jobs && !cancelled) {
           setCrons(result.jobs);
           setDataSource('gateway');
@@ -122,32 +121,9 @@ export default function CronsPage() {
       return false;
     }
 
-    async function loadFromHttp() {
-      try {
-        const res = await fetch(`${STATS_API}?t=${Date.now()}`);
-        if (!res.ok) throw new Error('Failed to fetch');
-        const data = await res.json();
-        if (cancelled) return;
-        const cronData = data.crons || [];
-        const jobs = Array.isArray(cronData) ? cronData : (cronData.jobs || []);
-        setCrons(jobs);
-        setLastUpdate(data.generated_at || '');
-        setDataSource('http');
-        setError(null);
-      } catch (err) {
-        if (!cancelled) {
-          setError(err instanceof Error ? err.message : 'Unknown error');
-        }
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    }
-
     async function load() {
-      const gatewayOk = await loadFromGateway();
-      if (!gatewayOk) {
-        await loadFromHttp();
-      }
+      await loadFromGateway();
+      if (!cancelled) setLoading(false);
     }
 
     load();
@@ -157,7 +133,7 @@ export default function CronsPage() {
       cancelled = true;
       clearInterval(interval);
     };
-  }, [connected, request]);
+  }, [connected, command]);
 
   // Load runs for selected cron
   useEffect(() => {
@@ -167,8 +143,8 @@ export default function CronsPage() {
       if (!selectedCron) return;
       setLoadingRuns(true);
       try {
-        const result = await request<{ runs: CronRun[] }>('cron.runs', {
-          cronId: selectedCron.id,
+        const result = await command<{ runs: CronRun[] }>('main', 'cron.runs', {
+          jobId: selectedCron.id,
           limit: 20,
         });
         setRuns(result?.runs || []);
@@ -181,7 +157,7 @@ export default function CronsPage() {
     }
 
     loadRuns();
-  }, [selectedCron, connected, request]);
+  }, [selectedCron, connected, command]);
 
   // Trigger cron manually
   const handleTrigger = async (cron: CronJob) => {
@@ -189,9 +165,9 @@ export default function CronsPage() {
 
     setTriggering(cron.id);
     try {
-      await request('cron.run', { cronId: cron.id });
+      await command('main', 'cron.run', { jobId: cron.id });
       // Refresh the list
-      const result = await request<{ jobs: CronJob[] }>('cron.list', {});
+      const result = await command<{ jobs: CronJob[] }>('main', 'cron.list', { includeDisabled: true });
       if (result?.jobs) {
         setCrons(result.jobs);
       }
@@ -233,22 +209,9 @@ export default function CronsPage() {
             {failedCount > 0 && <span className="text-red-400 ml-1"> · {failedCount} 个异常</span>}
           </p>
         </div>
-        <div className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs self-start ${
-          dataSource === 'gateway'
-            ? 'bg-purple-500/10 border border-purple-500/30'
-            : 'bg-green-500/10 border border-green-500/30'
-        }`}>
-          <span className={`w-2 h-2 rounded-full animate-pulse ${
-            dataSource === 'gateway' ? 'bg-purple-400' : 'bg-green-400'
-          }`} />
-          <span className={`font-medium ${
-            dataSource === 'gateway' ? 'text-purple-400' : 'text-green-400'
-          }`}>
-            {dataSource === 'gateway' ? '🟣 Gateway' : '🟢 HTTP'}
-          </span>
-          {lastUpdate && dataSource === 'http' && (
-            <span className="text-[#6e7681] ml-1">· {new Date(lastUpdate).toLocaleTimeString('zh-CN')}</span>
-          )}
+        <div className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs self-start bg-purple-500/10 border border-purple-500/30`}>
+          <span className={`w-2 h-2 rounded-full animate-pulse bg-purple-400`} />
+          <span className={`font-medium text-purple-400`}>🟣 Gateway</span>
         </div>
       </div>
 

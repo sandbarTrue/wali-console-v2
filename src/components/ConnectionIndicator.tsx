@@ -1,6 +1,6 @@
 'use client';
 
-import { useConnectionState } from '@/lib/gateway-provider';
+import { useConsoleStatus } from '@/lib/console-provider';
 
 interface ConnectionIndicatorProps {
   showLabel?: boolean;
@@ -13,7 +13,7 @@ export default function ConnectionIndicator({
   size = 'md',
   className = '',
 }: ConnectionIndicatorProps) {
-  const { state, connected, label, color } = useConnectionState();
+  const { state, connected, label, color } = useConsoleStatus();
 
   const dotSizeClass = {
     sm: 'w-1.5 h-1.5',
@@ -24,7 +24,6 @@ export default function ConnectionIndicator({
   const dotColorClass = {
     disconnected: 'bg-gray-500',
     connecting: 'bg-yellow-500 animate-pulse',
-    authenticating: 'bg-yellow-500 animate-pulse',
     connected: 'bg-green-500',
     reconnecting: 'bg-gray-500',
   }[state];

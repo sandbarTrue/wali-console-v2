@@ -1,0 +1,17 @@
+server:
+  port: 3900
+
+agents:
+  - id: "main"
+    name: "主力瓦力"
+    # Direct 模式：Hub 主动连 OpenClaw Gateway
+    gateway:
+      url: "ws://127.0.0.1:18789"
+      token: "wali-clone-token-2026"
+    # Push 模式：Connector 反向连入时的验证 token
+    connector:
+      token: "agent-token-change-me"
+
+auth:
+  # 前端连 Hub 的 token
+  console_token: "console-token-change-me"
