@@ -136,6 +136,14 @@ function updateTaskState(taskId, newState) {
     at: new Date().toISOString()
   });
 
+  // 当转换到 PENDING_APPROVAL 时，自动关联 proposal 文件
+  if (newState === 'PENDING_APPROVAL') {
+    const proposalPath = path.join(PROPOSALS_DIR, taskId + '.md');
+    if (fs.existsSync(proposalPath) && !task.proposal) {
+      task.proposal = 'proposals/' + taskId + '.md';
+    }
+  }
+
   if (writeTaskQueue(queue)) {
     log('Task', taskId, 'state:', oldState, '->', newState);
     return true;
@@ -396,6 +404,195 @@ function processProposedTasks() {
   return null;
 }
 
+// ========== 根据任务类型自动创建 executions ==========
+function createExecutionsForTask(task) {
+  const taskType = (task.type || 'feature').toLowerCase();
+  const proposalPath = path.join(PROPOSALS_DIR, task.id + '.md');
+  let proposalContent = '';
+  try {
+    if (fs.existsSync(proposalPath)) {
+      proposalContent = fs.readFileSync(proposalPath, 'utf-8');
+    }
+  } catch (e) { /* ignore */ }
+
+  // 从 proposal 中提取任务描述
+  const description = task.name || task.description || 'Unknown task';
+
+  switch (taskType) {
+    case 'research':
+      // 调研任务：通过 wake-ceo 通知 Kola spawn 子 agent 做调研
+      return [{
+        id: task.id + '-research-1',
+        type: 'research',
+        executor: 'wake-ceo',
+        model: 'glm-5',
+        state: 'pending',
+        description: '调研: ' + description,
+        order: 1
+      }];
+
+    case 'bugfix':
+    case 'feature':
+      // 编码任务：Coco 编码 → auto-verify
+      return [
+        {
+          id: task.id + '-coding-1',
+          type: 'coding',
+          executor: 'coco',
+          model: 'gpt-5',
+          state: 'pending',
+          description: '编码: ' + description,
+          order: 1
+        },
+        {
+          id: task.id + '-verify-1',
+          type: 'auto-verify',
+          executor: 'script',
+          state: 'pending',
+          depends_on: [task.id + '-coding-1'],
+          description: '自动验证',
+          order: 2
+        }
+      ];
+
+    case 'ops':
+      // 运维任务：通知 Kola 直接执行
+      return [{
+        id: task.id + '-ops-1',
+        type: 'ops',
+        executor: 'wake-ceo',
+        state: 'pending',
+        description: '运维: ' + description,
+        order: 1
+      }];
+
+    default:
+      // 默认走编码流程
+      return [{
+        id: task.id + '-exec-1',
+        type: 'coding',
+        executor: 'coco',
+        model: 'gpt-5',
+        state: 'pending',
+        description: description,
+        order: 1
+      }];
+  }
+}
+
+// ========== 多 executor 启动函数 ==========
+
+// Coco 启动
+function startCoco(task, execution, taskDescription) {
+  const cwd = execution.cwd || WORKSPACE_PATH;
+  const sessionName = 'coco-' + task.id;
+  
+  log('Starting Coco for', task.id, 'in session', sessionName);
+  
+  // 用 screen 启动 coco -p --yolo
+  execFile('screen', [
+    '-dmS', sessionName,
+    'bash', '-c',
+    'cd ' + cwd + ' && /root/.local/bin/coco -p --yolo "' + 
+      taskDescription.replace(/"/g, '\\"') + 
+      '" > /tmp/' + sessionName + '.log 2>&1; ' +
+      'echo "EXIT_CODE=$?" >> /tmp/' + sessionName + '.log'
+  ], { timeout: 10000 }, (error) => {
+    if (error) {
+      log('Failed to start coco:', error.message);
+      handleExecutionComplete(task.id, execution.id, false, { error: 'Coco start failed: ' + error.message });
+      return;
+    }
+    log('Coco started in screen:', sessionName);
+    
+    // 更新 execution.screen
+    const q = readTaskQueue();
+    const t = getTaskState(q, task.id);
+    if (t) {
+      const execs = getExecutions(t);
+      const e = execs && execs.find(ex => ex.id === execution.id);
+      if (e) {
+        e.screen = sessionName;
+        if (!t.executions) t.executions = execs;
+        writeTaskQueue(q);
+      }
+    }
+  });
+}
+
+// Wake CEO (通知 Kola/Opus 手动处理)
+function startWakeCeo(task, execution, taskDescription) {
+  log('Waking CEO for task:', task.id, 'type:', execution.type);
+  
+  const msg = '📋 新任务需要处理:\n' +
+    '任务: ' + task.name + '\n' +
+    '类型: ' + (task.type || 'unknown') + '\n' +
+    '描述: ' + taskDescription + '\n\n' +
+    '👉 Task ID: ' + task.id + ' / Execution: ' + execution.id;
+  
+  try {
+    execFileSync('bash', [WAKE_CEO_SH_PATH, msg], { timeout: 30000 });
+    log('CEO notified for task:', task.id);
+  } catch (e) {
+    log('Failed to wake CEO:', e.message);
+  }
+}
+
+// Script 执行 (verify.sh 等)
+function startScript(task, execution) {
+  const execType = (execution.type || '').toLowerCase();
+  
+  if (execType === 'auto-verify') {
+    log('Starting auto-verify for task:', task.id);
+    triggerAutoVerify(task.id);
+    return;
+  }
+  
+  log('Unknown script type:', execType, 'for task:', task.id);
+}
+
+// OpenSpec-bg 启动 (原逻辑)
+function startOpenSpec(task, execution, taskDescription) {
+  const model = execution.model || 'glm-5';
+  
+  execFile('bash', [
+    RUN_SH_PATH,
+    'run-direct',
+    '--project', WORKSPACE_PATH,
+    '--task', taskDescription,
+    '--model', model
+  ], (error, stdout, stderr) => {
+    if (error) {
+      log('Failed to start openspec:', error.message);
+      handleExecutionComplete(task.id, execution.id, false, { error: 'OpenSpec start failed: ' + error.message });
+      return;
+    }
+    
+    const lines = stdout.split('\n');
+    let session = null;
+    for (const line of lines) {
+      if (line.startsWith('SESSION=')) {
+        session = line.split('=')[1];
+      }
+    }
+    
+    if (session) {
+      const q = readTaskQueue();
+      const t = getTaskState(q, task.id);
+      if (t) {
+        const execs = getExecutions(t);
+        const e = execs && execs.find(ex => ex.id === execution.id);
+        if (e) {
+          e.screen = session;
+          if (!t.executions) t.executions = execs;
+          writeTaskQueue(q);
+          log('OpenSpec execution started in session:', session);
+        }
+      }
+    }
+  });
+}
+
 // L1 调度：返回下一个可执行的大任务
 function getNextL1Task() {
   const queue = readTaskQueue();
@@ -546,56 +743,31 @@ function startExecution(taskId, executionId) {
 
   // 准备任务描述
   const taskDescription = getExecutionDescription(task, execution);
+  const executorType = (execution.executor || 'openspec').toLowerCase();
 
-  // 调用 openspec-bg run.sh run-direct
-  const model = execution.model || 'glm-5';
-  const sessionName = taskId + '-' + executionId + '-' + Date.now();
+  log('Starting execution:', taskId + '/' + executionId, 'executor:', executorType, 'type:', execution.type);
 
-  log('Starting execution:', taskId + '/' + executionId, 'with model', model, 'executor:', execution.executor);
+  // 根据 executor 类型分发
+  switch (executorType) {
+    case 'coco':
+      startCoco(task, execution, taskDescription);
+      break;
+    case 'wake-ceo':
+    case 'opus':
+      startWakeCeo(task, execution, taskDescription);
+      break;
+    case 'script':
+      startScript(task, execution);
+      break;
+    case 'openspec':
+    case 'glm5-agent':
+    case 'claude-code':
+    default:
+      startOpenSpec(task, execution, taskDescription);
+      break;
+  }
 
-  execFile('bash', [
-    RUN_SH_PATH,
-    'run-direct',
-    '--project', WORKSPACE_PATH,
-    '--task', taskDescription,
-    '--model', model
-  ], (error, stdout, stderr) => {
-    if (error) {
-      log('Failed to start execution:', error.message);
-      return;
-    }
-
-    // 解析输出获取 session 名
-    const lines = stdout.split('\n');
-    let session = null;
-
-    for (const line of lines) {
-      if (line.startsWith('SESSION=')) {
-        session = line.split('=')[1];
-      }
-    }
-
-    if (session) {
-      // 更新 execution.screen
-      const q = readTaskQueue();
-      const t = getTaskState(q, taskId);
-      if (t) {
-        const execs = getExecutions(t);
-        const e = execs && execs.find(ex => ex.id === executionId);
-        if (e) {
-          e.screen = session;
-          // 确保写入到正确的字段
-          if (!t.executions) {
-            t.executions = execs;
-          }
-          writeTaskQueue(q);
-          log('Execution', executionId, 'started in session:', session);
-        }
-      }
-    }
-  });
-
-  return { success: true, session: sessionName };
+  return { success: true, executor: executorType };
 }
 
 // 处理 execution 完成事件
@@ -1279,20 +1451,23 @@ function scheduleNext() {
     return null;
   }
 
-  // 检查是否有 executions
-  const executions = getExecutions(nextTask);
+  // 检查是否有 executions，没有则根据 type 自动创建
+  let executions = getExecutions(nextTask);
   if (!executions || executions.length === 0) {
-    log('Task', nextTask.id, 'has no executions, marking as EXECUTING');
+    log('Task', nextTask.id, 'has no executions, auto-creating by type:', nextTask.type);
     const q = readTaskQueue();
     const task = getTaskState(q, nextTask.id);
     if (task) {
+      task.executions = createExecutionsForTask(task);
       task.state = 'EXECUTING';
       task.started_at = new Date().toISOString();
-      // 初始化空 executions
-      if (!task.executions) {
-        task.executions = [];
-      }
       writeTaskQueue(q);
+      log('Created', task.executions.length, 'executions for task', task.id);
+      // 启动第一个 execution
+      const firstExec = task.executions[0];
+      if (firstExec) {
+        startExecution(task.id, firstExec.id);
+      }
     }
     return nextTask;
   }

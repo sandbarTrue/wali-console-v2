@@ -48,8 +48,15 @@ function mapTaskState(state) {
   const s = String(state || '').toUpperCase();
   switch (s) {
     case 'PROPOSED': return 'proposed';
-    case 'APPROVED': return 'pending_approval';
+    case 'PENDING_APPROVAL': return 'pending_approval';
+    case 'PENDING_PROPOSAL_REVIEW': return 'pending_approval';
+    case 'APPROVED':
+    case 'REGISTERED': return 'registered';
     case 'EXECUTING': return 'active';
+    case 'CODE_DONE':
+    case 'AUTO_VERIFYING': return 'verifying';
+    case 'MANUAL_VERIFYING': return 'verifying';
+    case 'PENDING_FINAL_REVIEW': return 'pending_final';
     case 'COMPLETED': return 'done';
     case 'BLOCKED': return 'blocked';
     case 'CANCELLED': return 'cancelled';
@@ -963,8 +970,8 @@ var server = http.createServer(async function(req, res) {
     return;
   }
 
-  // POST /reject - 拒绝 proposal
-  if (req.method === 'POST' && url.pathname === '/reject') {
+  // POST /reject or /reject-proposal - 拒绝 proposal
+  if (req.method === 'POST' && (url.pathname === '/reject' || url.pathname === '/reject-proposal')) {
     var body = '';
     req.on('data', function(chunk) { body += chunk; });
     req.on('end', async function() {

@@ -313,6 +313,143 @@ function ProposalCard({ proposal }: { proposal: string }) {
   );
 }
 
+// 审批按钮组件（proposal 确认）
+function ApprovalButtons({ taskId }: { taskId: string }) {
+  const [loading, setLoading] = useState(false);
+  const [result, setResult] = useState<string | null>(null);
+
+  const handleApprove = async () => {
+    setLoading(true);
+    try {
+      const res = await fetch('http://localhost:3850/approve-proposal', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ task_id: taskId })
+      });
+      const data = await res.json();
+      setResult(data.status === 'proposal-approved' ? '✅ 已批准，开始执行' : '❌ ' + (data.error || '失败'));
+    } catch (e: unknown) {
+      setResult('❌ 网络错误: ' + (e instanceof Error ? e.message : String(e)));
+    }
+    setLoading(false);
+  };
+
+  const handleReject = async () => {
+    const reason = prompt('拒绝原因（可选）:');
+    setLoading(true);
+    try {
+      const res = await fetch('http://localhost:3850/reject-proposal', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ task_id: taskId, reason: reason || '' })
+      });
+      const data = await res.json();
+      setResult(data.status === 'rejected' ? '🔄 已退回修改' : '❌ ' + (data.error || '失败'));
+    } catch (e: unknown) {
+      setResult('❌ 网络错误: ' + (e instanceof Error ? e.message : String(e)));
+    }
+    setLoading(false);
+  };
+
+  if (result) {
+    return (
+      <div className="bg-[#161b22] rounded-lg border border-[#30363d] p-3 text-center text-sm text-[#8b949e]">
+        {result}
+      </div>
+    );
+  }
+
+  return (
+    <div className="bg-[#161b22] rounded-lg border border-yellow-500/30 p-4">
+      <div className="text-sm text-yellow-400 font-medium mb-3">⏳ 提案待确认</div>
+      <div className="flex gap-3">
+        <button
+          onClick={handleApprove}
+          disabled={loading}
+          className="flex-1 px-4 py-2.5 bg-green-600 text-white rounded-lg hover:bg-green-500 transition-colors font-medium text-sm disabled:opacity-50"
+        >
+          {loading ? '处理中...' : '✅ 确认开干'}
+        </button>
+        <button
+          onClick={handleReject}
+          disabled={loading}
+          className="px-4 py-2.5 bg-red-600/20 text-red-400 rounded-lg hover:bg-red-600/30 border border-red-600/30 transition-colors text-sm disabled:opacity-50"
+        >
+          ❌ 拒绝
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// 最终确认按钮组件
+function FinalApprovalButtons({ taskId }: { taskId: string }) {
+  const [loading, setLoading] = useState(false);
+  const [result, setResult] = useState<string | null>(null);
+
+  const handleFinalApprove = async () => {
+    setLoading(true);
+    try {
+      const res = await fetch('http://localhost:3850/approve-final', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ task_id: taskId })
+      });
+      const data = await res.json();
+      setResult(data.status === 'final-approved' ? '🎉 任务完成！' : '❌ ' + (data.error || '失败'));
+    } catch (e: unknown) {
+      setResult('❌ 网络错误: ' + (e instanceof Error ? e.message : String(e)));
+    }
+    setLoading(false);
+  };
+
+  if (result) {
+    return (
+      <div className="bg-[#161b22] rounded-lg border border-[#30363d] p-3 text-center text-sm text-[#8b949e]">
+        {result}
+      </div>
+    );
+  }
+
+  return (
+    <div className="bg-[#161b22] rounded-lg border border-green-500/30 p-4">
+      <div className="text-sm text-green-400 font-medium mb-3">📋 验收确认</div>
+      <div className="flex gap-3">
+        <button
+          onClick={handleFinalApprove}
+          disabled={loading}
+          className="flex-1 px-4 py-2.5 bg-green-600 text-white rounded-lg hover:bg-green-500 transition-colors font-medium text-sm disabled:opacity-50"
+        >
+          {loading ? '处理中...' : '🎉 确认通过'}
+        </button>
+        <button
+          disabled={loading}
+          className="px-4 py-2.5 bg-orange-600/20 text-orange-400 rounded-lg hover:bg-orange-600/30 border border-orange-600/30 transition-colors text-sm disabled:opacity-50"
+          onClick={() => { /* TODO: reject final */ }}
+        >
+          🔄 需要返工
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// executor 中文名映射扩展
+function executorLabelExtended(executor: string): string {
+  const map: Record<string, string> = {
+    'claude-code': 'Claude Code',
+    'glm5-agent': 'GLM-5 子agent',
+    'minimax-agent': 'MiniMax 子agent',
+    'opus': 'Kola (Opus)',
+    'coco': 'Coco (GPT-5)',
+    'wake-ceo': 'Kola 手动',
+    'spawn': '子Agent',
+    'script': '脚本',
+    'openspec': 'OpenSpec',
+  };
+  return map[executor] || executor;
+}
+
 // 分派优先级卡片
 function DispatchPriorityCard() {
   return (
@@ -535,6 +672,16 @@ export default function TasksPage() {
               {/* 提案摘要卡片 */}
               {selectedTask.proposal && (
                 <ProposalCard proposal={selectedTask.proposal} />
+              )}
+
+              {/* 审批按钮 — 仅在 pending_approval 状态显示 */}
+              {selectedTask.status === 'pending_approval' && (
+                <ApprovalButtons taskId={selectedTask.id} />
+              )}
+
+              {/* 最终确认按钮 — 仅在 pending_final 状态显示 */}
+              {selectedTask.status === 'pending_final' && (
+                <FinalApprovalButtons taskId={selectedTask.id} />
               )}
 
               {/* L2 执行记录列表 */}

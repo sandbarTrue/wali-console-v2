@@ -35,4 +35,10 @@ fi
 echo "[auto-register] 刷新看板..."
 bash "$SCRIPTS/refresh-dashboard.sh"
 
+# 通知 event-daemon 触发 scheduler（新任务可能需要自动生成 proposal）
+if [[ "$MODE" == "add" ]]; then
+  echo "[auto-register] 触发调度..."
+  curl -s -X POST http://localhost:3850/schedule 2>/dev/null || true
+fi
+
 echo "✅ 任务录入 + 看板刷新完成（零 token 消耗）"
