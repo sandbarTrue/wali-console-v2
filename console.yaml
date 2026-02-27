@@ -3,7 +3,7 @@ server:
 
 agents:
   - id: "main"
-    name: "主力瓦力"
+    name: "Kola"
     # Direct 模式：Hub 主动连 OpenClaw Gateway
     gateway:
       url: "ws://127.0.0.1:18789"

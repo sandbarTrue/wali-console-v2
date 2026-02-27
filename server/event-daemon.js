@@ -59,19 +59,42 @@ function mapTaskState(state) {
 
 function convertExecutionFormat(exec) {
   if (!exec || typeof exec !== 'object') return exec;
+  // Calculate duration from start/end times if duration_ms not provided
+  var durationMs = exec.duration_ms != null ? exec.duration_ms : exec.duration;
+  if (durationMs == null && exec.start_time && exec.end_time) {
+    durationMs = new Date(exec.end_time).getTime() - new Date(exec.start_time).getTime();
+  }
+  // Infer executor_icon from executor name
+  var icon = exec.executor_icon || '⚙️';
+  if (!exec.executor_icon && exec.executor) {
+    var ex = exec.executor.toLowerCase();
+    if (ex.includes('coco')) icon = '🤖';
+    else if (ex.includes('kola') || ex.includes('opus')) icon = '🧠';
+    else if (ex.includes('claude code') || ex.includes('cc')) icon = '💻';
+    else if (ex.includes('周军') || ex.includes('human')) icon = '👤';
+  }
+  // Build name from summary or commit if not provided
+  var name = exec.name || exec.title || exec.summary || '执行记录';
+  if (exec.commit && !name.includes(exec.commit)) {
+    name = name + ' (' + exec.commit + ')';
+  }
   return {
     id: exec.id,
-    name: exec.name || exec.title || '执行记录',
+    name: name,
     executor: exec.executor,
-    executor_icon: exec.executor_icon || '⚙️',
+    executor_icon: icon,
     model: exec.model,
     status: (exec.status || '').toLowerCase(),
-    duration_ms: exec.duration_ms != null ? exec.duration_ms : exec.duration,
+    duration_ms: durationMs,
     cost_usd: exec.cost_usd != null ? exec.cost_usd : exec.cost,
     retry_of: exec.retry_of,
     verify_result: exec.verify_result,
     steps: Array.isArray(exec.steps) ? exec.steps : [],
     error: exec.error,
+    commit: exec.commit,
+    files_changed: exec.files_changed,
+    lines_added: exec.lines_added,
+    lines_removed: exec.lines_removed,
   };
 }
 
@@ -87,7 +110,11 @@ function convertTaskFormat(task) {
     created_at: task.created_at,
     priority: task.priority,
     executionDetails: Array.isArray(task.executions) ? task.executions.map(convertExecutionFormat) : Array.isArray(task.executionDetails) ? task.executionDetails.map(convertExecutionFormat) : [],
-    verify_reports: task.verify_reports || task.verify_report || [],
+    verify_reports: Array.isArray(task.verify_reports) ? task.verify_reports
+      : Array.isArray(task.verify_report) ? task.verify_report
+      : typeof task.verify_report === 'string' ? [{ result: 'pass', summary: task.verify_report, timestamp: task.finished_at || new Date().toISOString() }]
+      : typeof task.verify_reports === 'string' ? [{ result: 'pass', summary: task.verify_reports, timestamp: task.finished_at || new Date().toISOString() }]
+      : [],
   };
   // 直接透传其他可能字段
   for (const k of Object.keys(task)) {
