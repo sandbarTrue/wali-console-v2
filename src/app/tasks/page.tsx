@@ -250,10 +250,15 @@ function WorkflowProgressBar({ task }: { task: any }) {
   const allSuccess = hasExecutions && (execDetails as any[]).every((e: any) => e.status === 'success');
   const isDone = task.status === 'done' || task.status === 'notified' || task.status === 'verified';
 
+  // PENDING_APPROVAL: 提案已完成，待确认中（应该是黄色进行中）
+  const isPendingApproval = task.status === 'pending_approval';
+  // PENDING_FINAL: 验收待确认
+  const isPendingFinal = task.status === 'pending_final';
+
   const stageConfig = [
-    { key: 'proposal', label: '提案', icon: '📝', doneIcon: '📝', done: hasProposal },
+    { key: 'proposal', label: '提案', icon: '📝', doneIcon: '📝', done: hasProposal && !isPendingApproval, inProgress: isPendingApproval },
     { key: 'execution', label: '执行', icon: '🔧', doneIcon: '🔧', done: allSuccess, inProgress: hasExecutions && !allSuccess },
-    { key: 'review', label: '验收', icon: '⬜', doneIcon: '✅', done: isDone },
+    { key: 'review', label: '验收', icon: '⬜', doneIcon: '✅', done: isDone, inProgress: isPendingFinal },
   ];
 
   const getStyle = (done: boolean, inProgress: boolean) => {
@@ -285,11 +290,14 @@ function WorkflowProgressBar({ task }: { task: any }) {
 }
 
 // 提案摘要卡片组件
-function ProposalCard({ proposal }: { proposal: string }) {
+function ProposalCard({ proposal, content }: { proposal?: string; content?: string }) {
   const [expanded, setExpanded] = useState(false);
-  const lines = proposal.split('\n');
-  const preview = lines.slice(0, 2).join('\n');
-  const needsExpand = lines.length > 2 || proposal.length > 100;
+  
+  // 优先用 proposalContent（文件内容），否则用 proposal（文件路径或文本）
+  const displayContent = content || proposal || '';
+  const lines = displayContent.split('\n');
+  const preview = lines.slice(0, 4).join('\n');
+  const needsExpand = lines.length > 4 || displayContent.length > 200;
 
   return (
     <div className="bg-[#161b22] rounded-lg border border-cyan-500/20 overflow-hidden">
@@ -671,7 +679,7 @@ export default function TasksPage() {
 
               {/* 提案摘要卡片 */}
               {selectedTask.proposal && (
-                <ProposalCard proposal={selectedTask.proposal} />
+                <ProposalCard proposal={selectedTask.proposal} content={selectedTask.proposalContent} />
               )}
 
               {/* 审批按钮 — 通过飞书卡片审批，不需要前端按钮

@@ -114,6 +114,13 @@ function convertTaskFormat(task) {
     goal: task.goal || task.description,
     source: task.source,
     proposal: task.proposal,
+    // 如果 proposal 是文件路径，读取文件内容
+    proposalContent: task.proposal && task.proposal.endsWith('.md') ? (() => {
+      try {
+        const fullPath = path.join('/root/.openclaw/workspace', task.proposal);
+        return fs.existsSync(fullPath) ? fs.readFileSync(fullPath, 'utf-8').substring(0, 5000) : null;
+      } catch { return null; }
+    })() : task.proposal,
     created_at: task.created_at,
     priority: task.priority,
     executionDetails: Array.isArray(task.executions) ? task.executions.map(convertExecutionFormat) : Array.isArray(task.executionDetails) ? task.executionDetails.map(convertExecutionFormat) : [],

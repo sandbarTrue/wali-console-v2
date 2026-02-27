@@ -370,6 +370,17 @@ function sendApprovalRequest(task) {
         content: '🔍 **验收 (' + verifyType + '):**\n' + (verifyChecks || checkCount + ' 项检查')
       },
       {
+        tag: 'action',
+        actions: [
+          {
+            tag: 'button',
+            text: { tag: 'plain_text', content: '📄 查看完整提案文档' },
+            type: 'primary',
+            url: 'https://feishu.cn/docx/V2vedgz0BoCqczxvyVrl6YCbgWf'
+          }
+        ]
+      },
+      {
         tag: 'note',
         elements: [
           { tag: 'plain_text', content: '👉 在群里 @kola 回复: "确认 ' + task.id + '" 或 "拒绝 ' + task.id + ' 原因"' }
