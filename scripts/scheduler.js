@@ -309,9 +309,9 @@ function sendApprovalRequest(task) {
 
     // 提取具体验证项
     let verifyChecks = '';
-    const verifyMatch = proposal.match(/verify:[\s\S]*?checks:[\s\S]*?(?=```|\Z)/);
-    if (verifyMatch) {
-      const checkItems = verifyMatch[0].match(/- name: "(.+)"/g) || [];
+    const verifyBlockMatch = proposal.match(/verify:[\s\S]*?checks:[\s\S]*?(?=```|\Z)/);
+    if (verifyBlockMatch) {
+      const checkItems = verifyBlockMatch[0].match(/- name: "(.+)"/g) || [];
       verifyChecks = checkItems.slice(0, 5).map(c => c.replace('- name: ', '• ').replace(/"/g, '')).join('\n');
       if (checkItems.length > 5) verifyChecks += '\n• ... (共' + checkItems.length + '项)';
     }

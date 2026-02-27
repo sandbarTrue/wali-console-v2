@@ -18,7 +18,7 @@ APPROVAL_TASK_ID=""
 FINAL_REVIEW_TASK_ID=""
 WORKSPACE="/root/.openclaw/workspace"
 PROPOSALS_DIR="$WORKSPACE/proposals"
-WEBHOOK="https://open.feishu.cn/open-apis/bot/v2/hook/2a1cf352-50ab-49a4-a650-512d815096cf"
+WEBHOOK="https://open.larkoffice.com/open-apis/bot/v2/hook/e3ce5aa5-27f7-4bf3-a5e9-ee18675a1138"
 
 # 搞钱大王的 Open ID（用于私信）
 CEO_OPEN_ID="ou_527bdc608e85214fb4849d3d2613bb55"

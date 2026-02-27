@@ -674,10 +674,10 @@ export default function TasksPage() {
                 <ProposalCard proposal={selectedTask.proposal} />
               )}
 
-              {/* 审批按钮 — 仅在 pending_approval 状态显示 */}
+              {/* 审批按钮 — 通过飞书卡片审批，不需要前端按钮
               {selectedTask.status === 'pending_approval' && (
                 <ApprovalButtons taskId={selectedTask.id} />
-              )}
+              )} */}
 
               {/* 最终确认按钮 — 仅在 pending_final 状态显示 */}
               {selectedTask.status === 'pending_final' && (
