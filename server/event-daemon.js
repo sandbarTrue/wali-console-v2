@@ -23,7 +23,7 @@ const { execFile, execSync } = require('child_process');
 // 引入调度器
 let scheduler = null;
 try {
-  scheduler = require('./scripts/scheduler.js');
+  scheduler = require('../scripts/scheduler.js');
   console.log('[startup] Scheduler module loaded');
 } catch (e) {
   console.error('[startup] Failed to load scheduler module:', e.message);
