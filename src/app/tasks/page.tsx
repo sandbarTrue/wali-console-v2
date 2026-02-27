@@ -533,8 +533,8 @@ function VerifyReportsCard({ reports }: { reports: any[] }) {
 
   const getResultStyle = (result: string) => {
     switch (result) {
-      case 'PASS': return { icon: '✅', text: '通过', color: 'text-green-400', bg: 'bg-green-500/10 border-green-500/20' };
-      case 'FAIL': return { icon: '❌', text: '失败', color: 'text-red-400', bg: 'bg-red-500/10 border-red-500/20' };
+      case 'PASS': case 'pass': return { icon: '✅', text: '通过', color: 'text-green-400', bg: 'bg-green-500/10 border-green-500/20' };
+      case 'FAIL': case 'fail': return { icon: '❌', text: '失败', color: 'text-red-400', bg: 'bg-red-500/10 border-red-500/20' };
       default: return { icon: '❓', text: '未知', color: 'text-gray-400', bg: 'bg-gray-500/10 border-gray-500/20' };
     }
   };
@@ -561,7 +561,12 @@ function VerifyReportsCard({ reports }: { reports: any[] }) {
                   <span className={`text-sm px-1.5 py-0.5 rounded border ${style.bg} ${style.color}`}>
                     {style.icon} {style.text}
                   </span>
-                  <span className="text-xs text-[#8b949e]">{formatDate(report.created_at)}</span>
+                  <span className="text-xs text-[#8b949e]">{formatDate(report.created_at || report.timestamp)}</span>
+                  {report.verify_result && (
+                    <span className="text-[10px] text-[#6e7681]">
+                      {report.verify_result.passed}/{report.verify_result.total} 检查项
+                    </span>
+                  )}
                 </div>
                 <span className="text-[#484f58] text-xs">{isExpanded ? '▲ 收起' : '▼ 展开详情'}</span>
               </div>
