@@ -298,14 +298,27 @@ function sendApprovalRequest(task) {
     const typeColors = { research: 'turquoise', bugfix: 'red', feature: 'blue', ops: 'purple' };
     const headerColor = typeColors[taskType] || 'orange';
 
-    // 提取 Tasks 列表（只取前3个）
+    // 提取 Tasks 列表（只取前5个）
     const tasksMatch = proposal.match(/##\s*Tasks[\s\S]*?(?=##|$)/);
     let tasksText = '';
     if (tasksMatch) {
       const taskItems = tasksMatch[0].match(/- \[ \] (.+)/g) || [];
-      tasksText = taskItems.slice(0, 3).map(t => t.replace('- [ ] ', '☐ ')).join('\n');
-      if (taskItems.length > 3) tasksText += '\n☐ ... (共' + taskItems.length + '项)';
+      tasksText = taskItems.slice(0, 5).map(t => t.replace('- [ ] ', '☐ ')).join('\n');
+      if (taskItems.length > 5) tasksText += '\n☐ ... (共' + taskItems.length + '项)';
     }
+
+    // 提取具体验证项
+    let verifyChecks = '';
+    const verifyMatch = proposal.match(/verify:[\s\S]*?checks:[\s\S]*?(?=```|\Z)/);
+    if (verifyMatch) {
+      const checkItems = verifyMatch[0].match(/- name: "(.+)"/g) || [];
+      verifyChecks = checkItems.slice(0, 5).map(c => c.replace('- name: ', '• ').replace(/"/g, '')).join('\n');
+      if (checkItems.length > 5) verifyChecks += '\n• ... (共' + checkItems.length + '项)';
+    }
+
+    // 根据 task type 确定执行人
+    const executorMap = { research: 'Kola/GLM-5 子Agent', bugfix: 'Coco (GPT-5)', feature: 'Coco (GPT-5)', ops: 'Kola 直接执行' };
+    const executor = executorMap[taskType] || '待分配';
 
     // 构建飞书互动卡片
     const card = {
@@ -343,12 +356,18 @@ function sendApprovalRequest(task) {
       });
     }
 
+    // 分配给谁
+    card.card.elements.push({
+      tag: 'markdown',
+      content: '👤 **执行人:** ' + executor
+    });
+
     // 验收信息 + 操作提示
     card.card.elements.push(
       { tag: 'hr' },
       {
         tag: 'markdown',
-        content: '🔍 **验收:** ' + verifyType + ' 类型 (' + checkCount + ' 项检查)'
+        content: '🔍 **验收 (' + verifyType + '):**\n' + (verifyChecks || checkCount + ' 项检查')
       },
       {
         tag: 'note',
