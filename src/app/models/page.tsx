@@ -146,6 +146,8 @@ export default function ModelsPage() {
         // sessions.list 提供会话级别 Token 统计与默认模型
         const sres: any = await command('main', 'sessions.list', {});
         const sessions: any[] = sres?.sessions || [];
+        // 默认模型（用于 daily 无模型维度的回退）
+        const defaults = sres?.defaults || {};
 
         const models: Record<string, any> = {};
         const ensure = (key: string) => {
@@ -199,11 +201,46 @@ export default function ModelsPage() {
                 m.month.cost = (m.month.cost || 0) + cost;
               }
             });
+
+            // 如果没有模型维度数据，将聚合数据归到默认模型
+            if (Object.keys(dm).length === 0) {
+              const provider = defaults.modelProvider || 'anthropic';
+              const modelName = defaults.model || 'claude-opus-4-6';
+              const defaultKey = provider && modelName ? `${provider}/${modelName}` : (modelName || provider || 'unknown');
+              const m = ensure(defaultKey);
+              const inTok = day.inputTokens ?? day.input ?? 0;
+              const outTok = day.outputTokens ?? day.output ?? 0;
+              const cacheRead = day.cacheReadTokens ?? day.cacheRead ?? 0;
+              const cost = day.totalCost ?? day.cost ?? 0;
+              const calls = day.calls ?? 0;
+              m.calls += calls;
+              m.input_tokens += inTok;
+              m.output_tokens += outTok;
+              m.cache_read_tokens = (m.cache_read_tokens || 0) + cacheRead;
+              m.cost += cost;
+              if (idx === todayIdx) {
+                m.today.calls += calls;
+                m.today.input_tokens += inTok;
+                m.today.output_tokens += outTok;
+                m.today.cost = (m.today.cost || 0) + cost;
+              }
+              if (idx >= weekStart) {
+                m.week.calls += calls;
+                m.week.input_tokens += inTok;
+                m.week.output_tokens += outTok;
+                m.week.cost = (m.week.cost || 0) + cost;
+              }
+              if (idx >= monthStart) {
+                m.month.calls += calls;
+                m.month.input_tokens += inTok;
+                m.month.output_tokens += outTok;
+                m.month.cost = (m.month.cost || 0) + cost;
+              }
+            }
           });
         }
 
         if (sessions.length > 0) {
-          const defaults = sres?.defaults || {};
           sessions.forEach((s: any) => {
             const provider = s.modelOverride?.modelProvider || defaults.modelProvider || s.modelProvider;
             const model = s.modelOverride?.model || defaults.model || s.model;
