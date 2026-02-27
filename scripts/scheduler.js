@@ -289,16 +289,37 @@ function sendApprovalRequest(task) {
     const verifyType = verifyMatch ? verifyMatch[1] : '未知';
     const checkCount = (proposal.match(/- name:/g) || []).length;
 
-    const msg = '📋 新提案待确认: ' + task.name + '\n\n' +
-      '📌 目的: ' + intent + '\n' +
-      '📑 范围: ' + inScope + '\n' +
-      '🔍 验收: ' + verifyType + ' 类型 (' + checkCount + ' 项检查)\n\n' +
-      '👉 回复"OK"确认开干 / 回复修改意见\n' +
-      '🔗 Task ID: ' + task.id;
+    const taskType = (task.type || 'feature').toLowerCase();
 
-    // 调用 notify.sh 发送飞书
-    execFileSync('bash', [NOTIFY_SH_PATH, msg, '--dm']);
-    log('Approval request sent for task:', task.id);
+    // 通过 wake-ceo 唤醒 Kola，让 Kola 发飞书卡片
+    const wakeMsg = '📋 APPROVAL_REQUEST: ' + task.id + '\n' +
+      'name: ' + task.name + '\n' +
+      'type: ' + taskType + '\n' +
+      'intent: ' + intent + '\n' +
+      'scope: ' + inScope + '\n' +
+      'verify: ' + verifyType + ' (' + checkCount + ' checks)\n' +
+      '请发送飞书审批卡片给搞钱大王。';
+
+    execFile('bash', [WAKE_CEO_SH_PATH, task.id, 'approval', wakeMsg], { timeout: 15000 }, (err) => {
+      if (err) {
+        log('Failed to wake CEO for approval:', err.message);
+        // fallback: 尝试 notify.sh
+        try {
+          const fallbackMsg = '📋 新提案待确认: ' + task.name + '\n\n' +
+            '📌 目的: ' + intent + '\n' +
+            '📑 范围: ' + inScope + '\n' +
+            '🔍 验收: ' + verifyType + ' 类型 (' + checkCount + ' 项检查)\n\n' +
+            '👉 在群里 @kola 回复"确认 ' + task.id + '" 开干\n' +
+            '🔗 Task ID: ' + task.id;
+          execFileSync('bash', [NOTIFY_SH_PATH, fallbackMsg, '--dm']);
+        } catch (e2) {
+          log('Fallback notify also failed:', e2.message);
+        }
+      } else {
+        log('CEO woken for approval of task:', task.id);
+      }
+    });
+
     return true;
   } catch (e) {
     log('Failed to send approval request:', e.message);

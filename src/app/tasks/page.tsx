@@ -321,7 +321,7 @@ function ApprovalButtons({ taskId }: { taskId: string }) {
   const handleApprove = async () => {
     setLoading(true);
     try {
-      const res = await fetch('http://localhost:3850/approve-proposal', {
+      const res = await fetch('/dash/api/tasks/approve', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ task_id: taskId })
@@ -338,7 +338,7 @@ function ApprovalButtons({ taskId }: { taskId: string }) {
     const reason = prompt('拒绝原因（可选）:');
     setLoading(true);
     try {
-      const res = await fetch('http://localhost:3850/reject-proposal', {
+      const res = await fetch('/dash/api/tasks/reject', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ task_id: taskId, reason: reason || '' })
@@ -390,7 +390,7 @@ function FinalApprovalButtons({ taskId }: { taskId: string }) {
   const handleFinalApprove = async () => {
     setLoading(true);
     try {
-      const res = await fetch('http://localhost:3850/approve-final', {
+      const res = await fetch('/dash/api/tasks/approve-final', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ task_id: taskId })
