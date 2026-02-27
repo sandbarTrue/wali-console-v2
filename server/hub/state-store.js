@@ -53,8 +53,11 @@ class StateStore extends EventEmitter {
    */
   setFull(agentId, payload) {
     const existing = this.agents.get(agentId);
+    // 如果全量同步没有带 tasks 或为空，保留现有 tasks（避免覆盖 event-daemon 推送）
+    const keepTasks = existing?.tasks && Array.isArray(existing.tasks) && (!payload.tasks || (Array.isArray(payload.tasks) && payload.tasks.length === 0));
     const state = {
       ...payload,
+      ...(keepTasks ? { tasks: existing.tasks } : {}),
       _meta: {
         ...(existing?._meta || {}),  // preserve mode, online, name, etc.
         agent_id: agentId,

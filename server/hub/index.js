@@ -66,11 +66,53 @@ class Hub {
 
     // HTTP server（后续可加 REST API）
     this.httpServer = http.createServer((req, res) => {
-      if (req.url === '/health') {
+      const url = new URL(req.url, `http://${req.headers.host}`);
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+      if (req.method === 'OPTIONS') {
+        res.writeHead(200);
+        res.end('');
+        return;
+      }
+
+      if (req.method === 'GET' && url.pathname === '/health') {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ status: 'ok', agents: this.store.getAgentSummaries() }));
         return;
       }
+
+      // 任务同步（来自 event-daemon）
+      if (req.method === 'POST' && url.pathname === '/api/tasks/sync') {
+        let body = '';
+        req.on('data', (chunk) => body += chunk);
+        req.on('end', () => {
+          try {
+            const payload = JSON.parse(body || '{}');
+            const tasks = Array.isArray(payload.tasks) ? payload.tasks : [];
+            const state = this.store.get('main');
+            if (state) {
+              this.store.setDelta('main', { changed: ['tasks'], tasks });
+            }
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: true, count: tasks.length }));
+          } catch (e) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: false, error: e.message }));
+          }
+        });
+        return;
+      }
+
+      // 查询任务（便于验证）
+      if (req.method === 'GET' && url.pathname === '/api/tasks/sync') {
+        const st = this.store.get('main');
+        const tasks = st?.tasks || [];
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, tasks, count: tasks.length }));
+        return;
+      }
+
       res.writeHead(404);
       res.end('Not found');
     });

@@ -38,6 +38,114 @@ const DEADLETTER_LOG = '/tmp/event-daemon-deadletter.jsonl';
 const SCRIPTS_DIR = path.join(__dirname, 'scripts');
 const BACKEND_WEBHOOK = 'https://open.feishu.cn/open-apis/bot/v2/hook/2a1cf352-50ab-49a4-a650-512d815096cf';
 
+// ========== 任务同步到 Hub ==========
+const TASK_FILE = '/root/.openclaw/workspace/task-queue.json';
+const HUB_HOST = '127.0.0.1';
+const HUB_PORT = 3900;
+const HUB_PATH = '/api/tasks/sync';
+
+function mapTaskState(state) {
+  const s = String(state || '').toUpperCase();
+  switch (s) {
+    case 'PROPOSED': return 'proposed';
+    case 'APPROVED': return 'pending_approval';
+    case 'EXECUTING': return 'active';
+    case 'COMPLETED': return 'done';
+    case 'BLOCKED': return 'blocked';
+    case 'CANCELLED': return 'cancelled';
+    default: return (String(state || '').toLowerCase() || 'registered');
+  }
+}
+
+function convertExecutionFormat(exec) {
+  if (!exec || typeof exec !== 'object') return exec;
+  return {
+    id: exec.id,
+    name: exec.name || exec.title || '执行记录',
+    executor: exec.executor,
+    executor_icon: exec.executor_icon || '⚙️',
+    model: exec.model,
+    status: (exec.status || '').toLowerCase(),
+    duration_ms: exec.duration_ms != null ? exec.duration_ms : exec.duration,
+    cost_usd: exec.cost_usd != null ? exec.cost_usd : exec.cost,
+    retry_of: exec.retry_of,
+    verify_result: exec.verify_result,
+    steps: Array.isArray(exec.steps) ? exec.steps : [],
+    error: exec.error,
+  };
+}
+
+function convertTaskFormat(task) {
+  if (!task || typeof task !== 'object') return task;
+  const out = {
+    id: task.id,
+    title: task.title || task.name,
+    status: mapTaskState(task.status || task.state),
+    goal: task.goal || task.description,
+    source: task.source,
+    proposal: task.proposal,
+    created_at: task.created_at,
+    priority: task.priority,
+    executionDetails: Array.isArray(task.executions) ? task.executions.map(convertExecutionFormat) : Array.isArray(task.executionDetails) ? task.executionDetails.map(convertExecutionFormat) : [],
+    verify_reports: task.verify_reports || task.verify_report || [],
+  };
+  // 直接透传其他可能字段
+  for (const k of Object.keys(task)) {
+    if (out[k] === undefined && !['name','state','description','executions','verify_report'].includes(k)) {
+      out[k] = task[k];
+    }
+  }
+  return out;
+}
+
+async function syncTasksToHub() {
+  try {
+    if (!fs.existsSync(TASK_FILE)) {
+      console.warn('[task-sync] Task file not found:', TASK_FILE);
+      return;
+    }
+    const raw = fs.readFileSync(TASK_FILE, 'utf8');
+    const data = JSON.parse(raw || '{}');
+    const tasks = Array.isArray(data.tasks) ? data.tasks.map(convertTaskFormat) : [];
+
+    const payload = JSON.stringify({ tasks });
+    const options = {
+      hostname: HUB_HOST,
+      port: HUB_PORT,
+      path: HUB_PATH,
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Content-Length': Buffer.byteLength(payload),
+      },
+    };
+
+    await new Promise((resolve, reject) => {
+      const req = http.request(options, (res) => {
+        let body = '';
+        res.on('data', (chunk) => body += chunk);
+        res.on('end', () => {
+          try {
+            const info = JSON.parse(body || '{}');
+            console.log(`[task-sync] Pushed ${tasks.length} tasks → Hub (${res.statusCode})`, info);
+          } catch {
+            console.log(`[task-sync] Pushed ${tasks.length} tasks → Hub (${res.statusCode})`);
+          }
+          resolve();
+        });
+      });
+      req.on('error', (e) => {
+        console.error('[task-sync] Failed to push:', e.message);
+        reject(e);
+      });
+      req.write(payload);
+      req.end();
+    });
+  } catch (e) {
+    console.error('[task-sync] Failed:', e.message);
+  }
+}
+
 // Daemon 状态
 const state = {
   startTime: Date.now(),
@@ -1015,6 +1123,28 @@ async function main() {
     console.log('   POST /approve-final    → 最终确认 (L2-4)\n');
     console.log('[watch] Monitoring: ' + TMP_DIR + '/task-done-*.json');
     console.log('[archive] Moving to: ' + ARCHIVE_DIR + '/\n');
+    // 启动时进行一次任务同步
+    syncTasksToHub();
+    // 监听 task-queue.json 文件变更
+    try {
+      if (fs.existsSync(TASK_FILE)) {
+        let syncTimer = null;
+        fs.watchFile(TASK_FILE, { interval: 2000 }, (curr, prev) => {
+          if (curr.mtimeMs !== prev.mtimeMs) {
+            if (syncTimer) clearTimeout(syncTimer);
+            syncTimer = setTimeout(() => {
+              console.log('[task-sync] Detected change in task-queue.json, syncing...');
+              syncTasksToHub();
+            }, 500);
+          }
+        });
+        console.log('[task-sync] Watching:', TASK_FILE);
+      } else {
+        console.warn('[task-sync] Task file missing at startup:', TASK_FILE);
+      }
+    } catch (e) {
+      console.error('[task-sync] watchFile error:', e.message);
+    }
   });
 }
 
