@@ -251,9 +251,9 @@ function WorkflowProgressBar({ task }: { task: any }) {
   const isDone = task.status === 'done' || task.status === 'notified' || task.status === 'verified';
 
   const stageConfig = [
-    { key: 'proposal', label: '提案', icon: '📝', done: hasProposal },
-    { key: 'execution', label: '执行', icon: '🔧', done: allSuccess, inProgress: hasExecutions && !allSuccess },
-    { key: 'review', label: '验收', icon: '✅', done: isDone },
+    { key: 'proposal', label: '提案', icon: '📝', doneIcon: '📝', done: hasProposal },
+    { key: 'execution', label: '执行', icon: '🔧', doneIcon: '🔧', done: allSuccess, inProgress: hasExecutions && !allSuccess },
+    { key: 'review', label: '验收', icon: '⬜', doneIcon: '✅', done: isDone },
   ];
 
   const getStyle = (done: boolean, inProgress: boolean) => {
@@ -270,7 +270,7 @@ function WorkflowProgressBar({ task }: { task: any }) {
           <div key={stage.key} className="flex items-center flex-1">
             <div className="flex flex-col items-center">
               <div className={`w-8 h-8 rounded-full ${style.bg} flex items-center justify-center text-white text-sm`}>
-                {stage.icon}
+                {stage.done ? (stage.doneIcon || stage.icon) : stage.icon}
               </div>
               <span className={`text-xs mt-1 ${style.text}`}>{stage.label}</span>
             </div>
