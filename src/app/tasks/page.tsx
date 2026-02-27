@@ -254,10 +254,12 @@ function WorkflowProgressBar({ task }: { task: any }) {
   const isPendingApproval = task.status === 'pending_approval';
   // PENDING_FINAL: 验收待确认
   const isPendingFinal = task.status === 'pending_final';
+  // 有执行记录说明已通过审批进入执行阶段
+  const hasExecuted = hasExecutions && allSuccess;
 
   const stageConfig = [
     { key: 'proposal', label: '提案', icon: '📝', doneIcon: '📝', done: hasProposal && !isPendingApproval, inProgress: isPendingApproval },
-    { key: 'execution', label: '执行', icon: '🔧', doneIcon: '🔧', done: allSuccess, inProgress: hasExecutions && !allSuccess },
+    { key: 'execution', label: '执行', icon: '🔧', doneIcon: '🔧', done: hasExecuted || allSuccess, inProgress: hasExecutions && !allSuccess && !isPendingApproval },
     { key: 'review', label: '验收', icon: '⬜', doneIcon: '✅', done: isDone, inProgress: isPendingFinal },
   ];
 
