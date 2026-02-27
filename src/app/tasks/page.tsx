@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import { useConsole, useAgentState } from '@/lib/console-provider';
 import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 
 // ========== Helper Functions ==========
 
@@ -342,7 +343,28 @@ function ProposalCard({ proposal, content }: { proposal?: string; content?: stri
         [&_hr]:border-[#21262d] [&_hr]:my-2
         [&_blockquote]:border-l-2 [&_blockquote]:border-[#30363d] [&_blockquote]:pl-3 [&_blockquote]:text-[#6e7681]
         ">
-        <ReactMarkdown>{expanded ? displayContent : preview}</ReactMarkdown>
+        <ReactMarkdown
+          remarkPlugins={[remarkGfm]}
+          components={{
+            a: ({ href, children, ...props }) => (
+              <a href={href} target="_blank" rel="noreferrer" {...props}>
+                {children}
+              </a>
+            ),
+            input: ({ type, checked, ...props }) => {
+              if (type === 'checkbox') {
+                return (
+                  <span className={checked ? 'text-green-400' : 'text-[#6e7681]'}>
+                    {checked ? '✅' : '⬜'}
+                  </span>
+                );
+              }
+              return <input type={type} {...props} />;
+            },
+          }}
+        >
+          {expanded ? displayContent : preview}
+        </ReactMarkdown>
       </div>
     </div>
   );
@@ -575,9 +597,47 @@ function VerifyReportsCard({ reports }: { reports: any[] }) {
                   <div className="text-[10px] text-[#6e7681] mb-2">
                     📁 {report.file} {report.exec_id && `· ${report.exec_id}`}
                   </div>
-                  <pre className="text-[11px] text-[#8b949e] whitespace-pre-wrap font-mono leading-relaxed max-h-60 overflow-y-auto">
-                    {report.content}
-                  </pre>
+                  <div className="max-h-60 overflow-y-auto pr-1
+                    [&_h1]:text-sm [&_h1]:text-white [&_h1]:mt-2 [&_h1]:mb-1
+                    [&_h2]:text-xs [&_h2]:text-cyan-400 [&_h2]:mt-2 [&_h2]:mb-1
+                    [&_h3]:text-xs [&_h3]:text-[#8b949e] [&_h3]:mt-1 [&_h3]:mb-0.5
+                    [&_p]:text-[11px] [&_p]:text-[#8b949e] [&_p]:my-1 [&_p]:leading-relaxed
+                    [&_ul]:text-[11px] [&_ul]:text-[#8b949e] [&_ul]:my-1 [&_ul]:pl-4
+                    [&_ol]:text-[11px] [&_ol]:text-[#8b949e] [&_ol]:my-1 [&_ol]:pl-4
+                    [&_li]:text-[11px] [&_li]:my-0.5
+                    [&_code]:text-[10px] [&_code]:bg-[#21262d] [&_code]:px-1 [&_code]:py-0.5 [&_code]:rounded [&_code]:text-cyan-300
+                    [&_pre]:text-[10px] [&_pre]:bg-[#0d1117] [&_pre]:p-2 [&_pre]:rounded [&_pre]:border [&_pre]:border-[#21262d] [&_pre]:overflow-x-auto
+                    [&_strong]:text-white
+                    [&_a]:text-cyan-400 [&_a]:underline [&_a:hover]:text-cyan-300
+                    [&_table]:text-[10px] [&_table]:w-full [&_table]:border-collapse
+                    [&_th]:text-left [&_th]:text-[#8b949e] [&_th]:border-b [&_th]:border-[#21262d] [&_th]:px-2 [&_th]:py-1
+                    [&_td]:text-[#8b949e] [&_td]:border-b [&_td]:border-[#21262d] [&_td]:px-2 [&_td]:py-1
+                    [&_hr]:border-[#21262d] [&_hr]:my-2
+                    [&_blockquote]:border-l-2 [&_blockquote]:border-[#30363d] [&_blockquote]:pl-3 [&_blockquote]:text-[#6e7681]
+                  ">
+                    <ReactMarkdown
+                      remarkPlugins={[remarkGfm]}
+                      components={{
+                        a: ({ href, children, ...props }) => (
+                          <a href={href} target="_blank" rel="noreferrer" {...props}>
+                            {children}
+                          </a>
+                        ),
+                        input: ({ type, checked, ...props }) => {
+                          if (type === 'checkbox') {
+                            return (
+                              <span className={checked ? 'text-green-400' : 'text-[#6e7681]'}>
+                                {checked ? '✅' : '⬜'}
+                              </span>
+                            );
+                          }
+                          return <input type={type} {...props} />;
+                        },
+                      }}
+                    >
+                      {report.content || ''}
+                    </ReactMarkdown>
+                  </div>
                 </div>
               )}
             </div>

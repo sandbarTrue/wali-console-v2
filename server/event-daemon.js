@@ -394,11 +394,30 @@ function extractResultData(data) {
 
 // 事件处理
 async function handleEvent(event) {
-  console.log('[event] ' + event.type + ' from ' + event.source + ': ' + (event.task_id || event.session || '-'));
+  console.log('[event] ' + event.type + ' from ' + (event.source || 'internal') + ': ' + (event.task_id || event.session || '-'));
 
   logEvent(event);
 
   var actions = [];
+
+  // Coco/OpenSpec 执行完成回调
+  if (event.type === 'execution.complete') {
+    console.log('[event] Execution complete:', event.task_id + '/' + event.execution_id, 'success=' + event.success);
+    if (scheduler && event.task_id && event.execution_id) {
+      var resultData = {
+        exit_code: event.exit_code,
+        diff_stat: event.diff_stat,
+        duration_ms: event.duration_ms,
+        cost_usd: event.cost_usd,
+      };
+      var result = scheduler.handleExecutionComplete(event.task_id, event.execution_id, event.success, resultData);
+      console.log('[scheduler] handleExecutionComplete result:', JSON.stringify(result));
+      
+      // 同步到 Hub
+      syncTasksToHub();
+    }
+    return;
+  }
 
   if (event.type === 'task_completed') {
     // 任务显示名（从 payload 取，最准确）

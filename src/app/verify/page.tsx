@@ -2,26 +2,8 @@
 
 import { useState } from 'react';
 import { useAgentState } from '@/lib/console-provider';
-
-// Simple markdown renderer (basic subset)
-function renderMarkdown(content: string): string {
-  return content
-    // Headers
-    .replace(/^### (.+)$/gm, '<h3 class="text-base font-semibold text-white mt-4 mb-2">$1</h3>')
-    .replace(/^## (.+)$/gm, '<h2 class="text-lg font-semibold text-white mt-4 mb-2">$1</h2>')
-    .replace(/^# (.+)$/gm, '<h1 class="text-xl font-bold text-white mt-4 mb-2">$1</h1>')
-    // Bold
-    .replace(/\*\*(.+?)\*\*/g, '<strong class="text-white">$1</strong>')
-    // Code inline
-    .replace(/`([^`]+)`/g, '<code class="bg-[#21262d] px-1 py-0.5 rounded text-cyan-400 text-[11px]">$1</code>')
-    // Lists
-    .replace(/^- (.+)$/gm, '<li class="ml-4 text-[#8b949e]">$1</li>')
-    // Checkboxes
-    .replace(/\[x\]/g, '<span class="text-green-400">✅</span>')
-    .replace(/\[ \]/g, '<span class="text-gray-500">⬜</span>')
-    // Line breaks
-    .replace(/\n/g, '<br/>');
-}
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 
 function resultBadge(result: string): { text: string; className: string } {
   switch (result) {
@@ -125,10 +107,47 @@ export default function VerifyPage() {
 
                 {/* Content */}
                 <div className="p-4">
-                  <div
-                    className="text-[12px] text-[#8b949e] leading-relaxed prose-invert max-w-none"
-                    dangerouslySetInnerHTML={{ __html: renderMarkdown(selectedReport.content) }}
-                  />
+                  <div className="prose-invert max-w-none
+                    [&_h1]:text-base [&_h1]:text-white [&_h1]:mt-3 [&_h1]:mb-2
+                    [&_h2]:text-sm [&_h2]:text-white [&_h2]:mt-3 [&_h2]:mb-2
+                    [&_h3]:text-[12px] [&_h3]:text-white [&_h3]:mt-3 [&_h3]:mb-1
+                    [&_p]:text-[12px] [&_p]:text-[#8b949e] [&_p]:my-1.5 [&_p]:leading-relaxed
+                    [&_ul]:text-[12px] [&_ul]:text-[#8b949e] [&_ul]:my-1 [&_ul]:pl-4
+                    [&_ol]:text-[12px] [&_ol]:text-[#8b949e] [&_ol]:my-1 [&_ol]:pl-4
+                    [&_li]:text-[12px] [&_li]:my-1
+                    [&_code]:text-[11px] [&_code]:bg-[#21262d] [&_code]:px-1 [&_code]:py-0.5 [&_code]:rounded [&_code]:text-cyan-300
+                    [&_pre]:text-[11px] [&_pre]:bg-[#0d1117] [&_pre]:p-3 [&_pre]:rounded [&_pre]:border [&_pre]:border-[#21262d] [&_pre]:overflow-x-auto
+                    [&_strong]:text-white
+                    [&_a]:text-cyan-400 [&_a]:underline [&_a:hover]:text-cyan-300
+                    [&_table]:text-[11px] [&_table]:w-full [&_table]:border-collapse
+                    [&_th]:text-left [&_th]:text-[#8b949e] [&_th]:border-b [&_th]:border-[#21262d] [&_th]:px-2 [&_th]:py-1
+                    [&_td]:text-[#8b949e] [&_td]:border-b [&_td]:border-[#21262d] [&_td]:px-2 [&_td]:py-1
+                    [&_hr]:border-[#21262d] [&_hr]:my-3
+                    [&_blockquote]:border-l-2 [&_blockquote]:border-[#30363d] [&_blockquote]:pl-3 [&_blockquote]:text-[#6e7681]
+                  ">
+                    <ReactMarkdown
+                      remarkPlugins={[remarkGfm]}
+                      components={{
+                        a: ({ href, children, ...props }) => (
+                          <a href={href} target="_blank" rel="noreferrer" {...props}>
+                            {children}
+                          </a>
+                        ),
+                        input: ({ type, checked, ...props }) => {
+                          if (type === 'checkbox') {
+                            return (
+                              <span className={checked ? 'text-green-400' : 'text-[#6e7681]'}>
+                                {checked ? '✅' : '⬜'}
+                              </span>
+                            );
+                          }
+                          return <input type={type} {...props} />;
+                        },
+                      }}
+                    >
+                      {selectedReport.content || ''}
+                    </ReactMarkdown>
+                  </div>
                 </div>
               </div>
             ) : (

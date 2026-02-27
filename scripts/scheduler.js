@@ -547,17 +547,29 @@ function createExecutionsForTask(task) {
 
   switch (taskType) {
     case 'research':
-      // 调研任务：通过 wake-ceo 通知 Kola spawn 子 agent 做调研
-      return [{
-        id: task.id + '-research-1',
-        type: 'research',
-        executor: 'wake-ceo',
-        model: 'glm-5',
-        state: 'pending',
-        name: '调研: ' + description,
-        description: '调研: ' + description,
-        order: 1
-      }];
+      // 调研任务：Opus spawn 子 agent 做调研，完成后 Opus 验证
+      return [
+        {
+          id: task.id + '-research-1',
+          type: 'research',
+          executor: 'opus',
+          model: 'opus-4.6',
+          state: 'pending',
+          name: '调研: ' + description,
+          description: '调研: ' + description,
+          order: 1
+        },
+        {
+          id: task.id + '-verify-1',
+          type: 'auto-verify',
+          executor: 'script',
+          state: 'pending',
+          depends_on: [task.id + '-research-1'],
+          name: '自动验证',
+          description: '自动验证',
+          order: 2
+        }
+      ];
 
     case 'bugfix':
     case 'feature':
@@ -586,16 +598,29 @@ function createExecutionsForTask(task) {
       ];
 
     case 'ops':
-      // 运维任务：通知 Kola 直接执行
-      return [{
-        id: task.id + '-ops-1',
-        type: 'ops',
-        executor: 'wake-ceo',
-        state: 'pending',
-        name: '运维: ' + description,
-        description: '运维: ' + description,
-        order: 1
-      }];
+      // 运维任务：Opus 直接执行，完成后自动验证
+      return [
+        {
+          id: task.id + '-ops-1',
+          type: 'ops',
+          executor: 'opus',
+          model: 'opus-4.6',
+          state: 'pending',
+          name: '运维: ' + description,
+          description: '运维: ' + description,
+          order: 1
+        },
+        {
+          id: task.id + '-verify-1',
+          type: 'auto-verify',
+          executor: 'script',
+          state: 'pending',
+          depends_on: [task.id + '-ops-1'],
+          name: '自动验证',
+          description: '自动验证',
+          order: 2
+        }
+      ];
 
     default:
       // 默认走编码流程
@@ -636,14 +661,18 @@ function startCoco(task, execution, taskDescription) {
     }
   }
   
-  // 用 screen 启动 coco -p --yolo
+  // 用 screen 启动 coco -p --yolo，完成后自动回调 scheduler
+  const callbackScript = path.join(__dirname, 'coco-callback.sh');
+  const logFile = '/tmp/' + sessionName + '.log';
+  const escapedPrompt = taskDescription.replace(/'/g, "'\\''");
+  
   execFile('screen', [
     '-dmS', sessionName,
     'bash', '-c',
-    'cd ' + cwd + ' && /root/.local/bin/coco -p --yolo "' + 
-      taskDescription.replace(/"/g, '\\"') + 
-      '" > /tmp/' + sessionName + '.log 2>&1; ' +
-      'echo "EXIT_CODE=$?" >> /tmp/' + sessionName + '.log'
+    'cd ' + cwd + " && /root/.local/bin/coco -p --yolo '" + escapedPrompt + "' > " + logFile + " 2>&1; " +
+      'EXIT_CODE=$?; ' +
+      'echo "EXIT_CODE=$EXIT_CODE" >> ' + logFile + '; ' +
+      'bash ' + callbackScript + ' ' + task.id + ' ' + execution.id + ' $EXIT_CODE ' + logFile
   ], { timeout: 10000 }, (error) => {
     if (error) {
       log('Failed to start coco:', error.message);
