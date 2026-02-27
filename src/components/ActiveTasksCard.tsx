@@ -77,10 +77,20 @@ export default function ActiveTasksCard({ isLive }: ActiveTasksCardProps) {
   const tasks = (agent.tasks as any[]) || [];
   const activeTasks = tasks.filter((t: any) => t.status === 'active');
   const recentActions = Array.isArray((agent as any).recentActions) ? ((agent as any).recentActions as any[]) : [];
-  const sessions = (agent.sessions as any) || null;
+  // 将 sessions 数组转换为 { today, total }
+  const sessionList = Array.isArray((agent as any).sessions) ? ((agent as any).sessions as any[]) : [];
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const sessionsToday = sessionList.filter((s: any) => {
+    const updated = s?.updatedAt ?? s?.created_at;
+    if (!updated) return false;
+    const d = typeof updated === 'number' ? new Date(updated) : new Date(updated);
+    return !isNaN(d.getTime()) && d.toISOString().slice(0, 10) === todayStr;
+  }).length;
+  const sessionsTotal = sessionList.length;
+  const sessions = sessionsTotal > 0 ? { today: sessionsToday, total: sessionsTotal } : null;
 
   // 如果没有任何活跃信息，不显示
-  if (activeTasks.length === 0 && recentActions.length === 0 && (!sessions || sessions.today === 0)) {
+  if (activeTasks.length === 0 && recentActions.length === 0 && (!sessions || (sessions as any).today === 0)) {
     return null;
   }
 

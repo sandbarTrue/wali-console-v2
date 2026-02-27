@@ -446,7 +446,9 @@ export default function ModelsPage() {
                       <thead>
                         <tr className="text-[#6e7681] border-b border-[#21262d]">
                           <th className="text-left py-2 px-3 font-medium">模型</th>
-                          <th className="text-right py-2 px-3 font-medium">总调用</th>
+                          {groupModels.some(m => (m._calls || m._callsToday || m._callsWeek || 0) > 0) && (
+                            <th className="text-right py-2 px-3 font-medium">总调用</th>
+                          )}
                           <th className="text-right py-2 px-3 font-medium">输入 Tokens</th>
                           <th className="text-right py-2 px-3 font-medium">输出 Tokens</th>
                           <th className="text-right py-2 px-3 font-medium">今日</th>
@@ -463,9 +465,11 @@ export default function ModelsPage() {
                                 <span className="text-white font-medium">{model.name}</span>
                               </div>
                             </td>
-                            <td className="py-3 px-3 text-right text-white font-bold">
-                              {(model._calls || 0).toLocaleString()}
-                            </td>
+                            {groupModels.some(m => (m._calls || m._callsToday || m._callsWeek || 0) > 0) && (
+                              <td className="py-3 px-3 text-right text-white font-bold">
+                                {(model._calls || 0).toLocaleString()}
+                              </td>
+                            )}
                             <td className="py-3 px-3 text-right text-[#8b949e]">
                               {formatTokens(model._inputTokens || 0)}
                             </td>
@@ -490,9 +494,11 @@ export default function ModelsPage() {
                         <tfoot>
                           <tr className="border-t border-[#30363d]">
                             <td className="py-2 px-3 text-[#8b949e] font-medium">小计</td>
-                            <td className="py-2 px-3 text-right text-white font-medium">
-                              {groupModels.reduce((s, m) => s + (m._calls || 0), 0).toLocaleString()}
-                            </td>
+                            {groupModels.some(m => (m._calls || m._callsToday || m._callsWeek || 0) > 0) && (
+                              <td className="py-2 px-3 text-right text-white font-medium">
+                                {groupModels.reduce((s, m) => s + (m._calls || 0), 0).toLocaleString()}
+                              </td>
+                            )}
                             <td className="py-2 px-3 text-right text-[#8b949e]">
                               {formatTokens(groupModels.reduce((s, m) => s + (m._inputTokens || 0), 0))}
                             </td>

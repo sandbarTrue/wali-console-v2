@@ -6,6 +6,14 @@ import { ModelInfo } from '@/types';
 interface CostOverviewProps {
   models: ModelInfo[];
   isLive: boolean;
+  costSummary?: {
+    today: number;
+    week: number;
+    month: number;
+    tokensToday?: number;
+    tokensWeek?: number;
+    tokensMonth?: number;
+  };
 }
 
 function formatCost(n: number): string {
@@ -21,18 +29,17 @@ function formatTokens(n: number): string {
   return n.toString();
 }
 
-export default function CostOverview({ models, isLive }: CostOverviewProps) {
-  // Calculate costs from merged_models
-  const totalCostToday = models.reduce((sum, m) => sum + (m._costToday || 0), 0);
-  const totalCostWeek = models.reduce((sum, m) => sum + (m._costWeek || 0), 0);
-  const totalCostMonth = models.reduce((sum, m) => sum + (m._costMonth || m._cost || 0), 0);
+export default function CostOverview({ models, isLive, costSummary }: CostOverviewProps) {
+  // 优先使用传入的汇总数据；无则回退到 models 聚合
+  const totalCostToday = costSummary?.today ?? models.reduce((sum, m) => sum + (m._costToday || 0), 0);
+  const totalCostWeek = costSummary?.week ?? models.reduce((sum, m) => sum + (m._costWeek || 0), 0);
+  const totalCostMonth = costSummary?.month ?? models.reduce((sum, m) => sum + (m._costMonth || m._cost || 0), 0);
 
-  // Calculate tokens
-  const totalTokensToday = models.reduce((sum, m) => sum + m.tokensUsedToday, 0);
-  const totalTokensWeek = models.reduce((sum, m) => sum + m.tokensUsedWeek, 0);
-  const totalTokensMonth = models.reduce((sum, m) => sum + m.tokensUsedMonth, 0);
+  const totalTokensToday = costSummary?.tokensToday ?? models.reduce((sum, m) => sum + (m.tokensUsedToday || 0), 0);
+  const totalTokensWeek = costSummary?.tokensWeek ?? models.reduce((sum, m) => sum + (m.tokensUsedWeek || 0), 0);
+  const totalTokensMonth = costSummary?.tokensMonth ?? models.reduce((sum, m) => sum + (m.tokensUsedMonth || 0), 0);
 
-  // Calculate calls
+  // 调用次数仅用于展示（若后续提供，则自动生效）
   const totalCallsToday = models.reduce((sum, m) => sum + (m._callsToday || 0), 0);
   const totalCallsMonth = models.reduce((sum, m) => sum + (m._callsMonth || m._calls || 0), 0);
 

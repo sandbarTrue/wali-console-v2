@@ -294,7 +294,9 @@ export default function CronsPage() {
             </Card>
           ))}
           {crons.length === 0 && (
-            <div className="text-center py-10 text-[#6e7681]">暂无 Cron 任务数据</div>
+            <div className="text-center py-10 text-[#6e7681]">
+              暂无 OpenClaw Cron 任务。系统 crontab 中的定时任务（如 task-patrol）不在此显示。
+            </div>
           )}
         </div>
 

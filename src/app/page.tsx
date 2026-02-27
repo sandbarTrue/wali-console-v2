@@ -153,6 +153,7 @@ export default function Dashboard() {
   // 本周：最近 7 天
   const weekDays = costData?.daily?.slice(-7) || [];
   const totalCostWeek = weekDays.reduce((s: number, d: any) => s + (d.totalCost || 0), 0);
+  const totalTokensWeek = weekDays.reduce((s: number, d: any) => s + (d.totalTokens || 0), 0);
 
   // 本月：所有 daily 数据
   const totalCostMonth = costData?.totals?.totalCost || 0;
@@ -405,7 +406,20 @@ export default function Dashboard() {
       {mergedModels.length > 0 && <ModelRanking models={mergedModels} title="模型用量排行" maxItems={6} />}
 
       {/* Cost Overview - using new component */}
-      {mergedModels.length > 0 && <CostOverview models={mergedModels} isLive={isLive} />}
+      {mergedModels.length > 0 && (
+        <CostOverview
+          models={mergedModels}
+          isLive={isLive}
+          costSummary={{
+            today: totalCostToday,
+            week: totalCostWeek,
+            month: totalCostMonth,
+            tokensToday: totalTokensToday,
+            tokensWeek: totalTokensWeek,
+            tokensMonth: totalTokensMonth,
+          }}
+        />
+      )}
     </div>
   );
 }
