@@ -97,6 +97,7 @@ export default function Dashboard() {
   const [isLive, setIsLive] = useState(false);
   const [loading, setLoading] = useState(true);
   const [now, setNow] = useState(() => Date.now());
+  const [configData, setConfigData] = useState<any>(null);
 
   // 实时数据 state
   const [costData, setCostData] = useState<any>(null);
@@ -109,14 +110,16 @@ export default function Dashboard() {
 
     async function loadData() {
       try {
-        const [cost, usage, models] = await Promise.all([
+        const [cost, usage, modelsRes, configRes] = await Promise.all([
           command<any>('main', 'usage.cost', {}).catch(() => null),
           command<any>('main', 'usage.status', {}).catch(() => null),
           command<any>('main', 'models.list', {}).catch(() => null),
+          command<any>('main', 'config.get', {}).catch(() => null),
         ]);
         if (cost) setCostData(cost);
         if (usage) setUsageData(usage);
-        if (models?.models) setModelsList(models.models);
+        if (modelsRes?.models) setModelsList(modelsRes.models);
+        if (configRes) setConfigData(configRes);
         setIsLive(true);
         setLoading(false);
       } catch (err) {
@@ -163,11 +166,78 @@ export default function Dashboard() {
   const sessionCount = (agent?.sessions as any[])?.length || 0;
   const cronCount = (agent?.crons as any[])?.length || 0;
 
-  // ========== 大脑状态 ==========
+  // ========== 模型数量与大脑状态 ==========
+  // 计算可用模型数量（优先从 config.models.providers，回退到 modelsList 去重）
+  const availableModelCount = (() => {
+    try {
+      const providers = (configData as any)?.config?.models?.providers;
+      const names: string[] = [];
+      if (providers && typeof providers === 'object') {
+        Object.values(providers).forEach((p: any) => {
+          const ms = Array.isArray(p?.models) ? p.models : Object.values(p?.models || {});
+          ms.forEach((m: any) => {
+            const n = m?.name || m?.id || (typeof m === 'string' ? m : null);
+            if (n) names.push(n);
+          });
+        });
+      }
+      if (names.length > 0) return new Set(names).size;
+      const fromUsage = (modelsList || []).map((m: any) => m?.name || m?.id).filter(Boolean);
+      return new Set(fromUsage).size;
+    } catch {
+      return (modelsList || []).length;
+    }
+  })();
+
+  // 主/备模型名称（优先从 agents.defaults.model.primary，回退到模型列表前两个）
+  const primaryModelRaw = (configData as any)?.config?.agents?.defaults?.model?.primary
+    || (modelsList[0]?.name || modelsList[0]?.id)
+    || '未配置';
+  // Strip provider prefix (e.g. "anthropic-oauth-proxy/claude-opus-4-6" → "Claude Opus 4.6")
+  const primaryModelId = primaryModelRaw.includes('/') ? primaryModelRaw.split('/').pop() : primaryModelRaw;
+  // Try to find friendly name from config
+  const primaryModel = (() => {
+    try {
+      const providers = (configData as any)?.config?.models?.providers;
+      if (providers) {
+        for (const p of Object.values(providers) as any[]) {
+          const ms = Array.isArray(p?.models) ? p.models : [];
+          const found = ms.find((m: any) => m.id === primaryModelId);
+          if (found?.name) return found.name;
+        }
+      }
+    } catch {}
+    return primaryModelId;
+  })();
+  const allModelNames: string[] = (() => {
+    try {
+      const providers = (configData as any)?.config?.models?.providers;
+      const names: string[] = [];
+      if (providers && typeof providers === 'object') {
+        Object.values(providers).forEach((p: any) => {
+          const ms = Array.isArray(p?.models) ? p.models : Object.values(p?.models || {});
+          ms.forEach((m: any) => {
+            const n = m?.name || m?.id || (typeof m === 'string' ? m : null);
+            if (n) names.push(n);
+          });
+        });
+      }
+      if (names.length > 0) return Array.from(new Set(names));
+      const fromUsage = (modelsList || []).map((m: any) => m?.name || m?.id).filter(Boolean);
+      return Array.from(new Set(fromUsage));
+    } catch {
+      return [];
+    }
+  })();
+  const backupModel = (() => {
+    const candidate = allModelNames.find(n => n && n !== primaryModel);
+    return candidate || (allModelNames[1] || '未配置');
+  })();
+
   const brainStatus: BrainStatus = {
-    primary: 'Claude Opus 4',
-    backup: 'Claude Sonnet 4.5',
-    switchCount: modelsList.length,
+    primary: primaryModel,
+    backup: backupModel,
+    switchCount: availableModelCount,
     lastSwitch: new Date().toISOString(),
     history: [],
   };
@@ -270,7 +340,7 @@ export default function Dashboard() {
         </Card>
         <Card>
           <div className="text-[#8b949e] text-xs font-medium uppercase tracking-wider">可用模型</div>
-          <div className="text-3xl font-bold text-white mt-2">{modelsList.length}</div>
+          <div className="text-3xl font-bold text-white mt-2">{availableModelCount}</div>
           <div className="flex items-center gap-1 mt-1 flex-wrap">
             {topModels.slice(0, 3).map(m => (
               <div key={m.name} className="flex items-center gap-1 mr-2">

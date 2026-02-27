@@ -301,7 +301,15 @@ export default function ChatPage() {
                     {msg.role === 'user' ? 'You' : 'Assistant'} · {formatTime(msg.timestamp)}
                   </div>
                   <div className="text-sm whitespace-pre-wrap prose prose-invert prose-sm max-w-none">
-                    {msg.content}
+                    {typeof msg.content === 'string'
+                      ? msg.content
+                      : Array.isArray(msg.content)
+                        ? (msg.content as any[]).map((block: any, i: number) =>
+                            block.type === 'text' ? <span key={i}>{block.text}</span>
+                            : block.type === 'image' ? <span key={i} className="text-xs text-blue-400">[📷 image]</span>
+                            : null
+                          ).filter(Boolean)
+                        : JSON.stringify(msg.content)}
                   </div>
                   {msg.toolCalls && msg.toolCalls.length > 0 && (
                     <div className="mt-2 space-y-1">
@@ -310,7 +318,7 @@ export default function ChatPage() {
                           key={tc.id}
                           className="text-[10px] px-2 py-1 rounded bg-amber-500/10 text-amber-400 border border-amber-500/30"
                         >
-                          🔧 {tc.name} ({tc.status})
+                          🔧 {tc.name} ({tc.status}) {tc.arguments ? `· ${JSON.stringify(tc.arguments).slice(0, 100)}...` : ''}
                         </div>
                       ))}
                     </div>
@@ -324,7 +332,11 @@ export default function ChatPage() {
               <div className="flex justify-start">
                 <div className="max-w-[80%] rounded-lg px-4 py-2 bg-[#21262d] text-[#c9d1d9]">
                   <div className="text-xs text-[#6e7681] mb-1">Assistant · typing...</div>
-                  <div className="text-sm whitespace-pre-wrap">{streamingContent}</div>
+                  <div className="text-sm whitespace-pre-wrap">{typeof streamingContent === 'string'
+                    ? streamingContent
+                    : Array.isArray(streamingContent)
+                      ? (streamingContent as any[]).map((b: any, i: number) => b.type === 'text' ? <span key={i}>{b.text}</span> : null).filter(Boolean)
+                      : JSON.stringify(streamingContent)}</div>
                 </div>
               </div>
             )}

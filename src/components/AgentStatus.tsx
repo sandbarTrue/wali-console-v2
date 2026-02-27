@@ -21,6 +21,7 @@ function formatTimeAgo(ts: string, now: number): string {
 
 export default function AgentStatus({ isLive }: AgentStatusProps) {
   const agent = useAgentState('main');
+  const name = agent?._meta?.name || '瓦力';
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 30_000);
@@ -40,7 +41,7 @@ export default function AgentStatus({ isLive }: AgentStatusProps) {
         <div className="h-1 bg-blue-500" />
         <div className="p-4 flex items-center gap-2 text-[#8b949e]">
           <span className="text-lg">🤖</span>
-          <span className="font-medium">瓦力待命中</span>
+          <span className="font-medium">{name} 待命中</span>
           <span className="w-3 h-3 rounded-full bg-blue-400 ml-1" />
         </div>
       </div>

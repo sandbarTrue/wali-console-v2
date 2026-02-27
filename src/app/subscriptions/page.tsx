@@ -340,7 +340,17 @@ export default function SubscriptionsPage() {
         <Card>
           <div className="text-xs text-[#8b949e] uppercase tracking-wider">API 费用 (累计)</div>
           <div className="text-3xl font-bold text-purple-400 mt-2">
-            {(agent as any)?.models ? `$${(Object.values((agent as any).models || {}) as any[]).reduce((a, m: any) => a + (m.cost || 0), 0).toFixed(0)}` : '按量'}
+            {(() => {
+              const apiCost = (() => {
+                try {
+                  const models = (agent as any)?.models;
+                  if (!models) return 0;
+                  const values: any[] = Array.isArray(models) ? models : Object.values(models);
+                  return values.reduce((a: number, m: any) => a + (Number(m?.cost) || 0), 0);
+                } catch { return 0; }
+              })();
+              return (agent as any)?.models ? `$${apiCost.toFixed(0)}` : '按量';
+            })()}
           </div>
           <div className="text-xs text-[#6e7681] mt-1">Claude Opus 4.6 按量计费</div>
         </Card>

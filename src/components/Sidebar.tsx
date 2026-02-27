@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useState } from 'react';
 import ConnectionIndicator from './ConnectionIndicator';
+import { useAgentState } from '@/lib/console-provider';
 
 const navItems = [
   { href: '/', label: '总览', icon: '📊' },
@@ -23,6 +24,8 @@ export default function Sidebar() {
   const pathname = usePathname();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const agent = useAgentState('main');
+  const name = agent?._meta?.name || '瓦力';
 
   return (
     <>
@@ -57,7 +60,7 @@ export default function Sidebar() {
           {!collapsed && (
             <Link href="/" className="flex items-center gap-2 text-lg font-bold text-white whitespace-nowrap">
               <span className="text-2xl">🤖</span>
-              <span>瓦力控制台</span>
+              <span>{name} 控制台</span>
             </Link>
           )}
           {collapsed && (
