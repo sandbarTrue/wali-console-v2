@@ -286,6 +286,7 @@ function sendApprovalRequest(task) {
     const proposal = fs.readFileSync(proposalPath, 'utf-8');
     const intent = extractSection(proposal, 'Intent');
     const inScope = extractSection(proposal, 'In Scope');
+    const approach = extractSection(proposal, 'Approach');
 
     // 解析 verify 块信息
     const verifyMatch = proposal.match(/verify:\s*\n\s*type:\s*(\w+)/);
@@ -296,6 +297,15 @@ function sendApprovalRequest(task) {
     // 类型标签颜色
     const typeColors = { research: 'turquoise', bugfix: 'red', feature: 'blue', ops: 'purple' };
     const headerColor = typeColors[taskType] || 'orange';
+
+    // 提取 Tasks 列表（只取前3个）
+    const tasksMatch = proposal.match(/##\s*Tasks[\s\S]*?(?=##|$)/);
+    let tasksText = '';
+    if (tasksMatch) {
+      const taskItems = tasksMatch[0].match(/- \[ \] (.+)/g) || [];
+      tasksText = taskItems.slice(0, 3).map(t => t.replace('- [ ] ', '☐ ')).join('\n');
+      if (taskItems.length > 3) tasksText += '\n☐ ... (共' + taskItems.length + '项)';
+    }
 
     // 构建飞书互动卡片
     const card = {
@@ -310,20 +320,43 @@ function sendApprovalRequest(task) {
           {
             tag: 'markdown',
             content: '**类型:** ' + taskType + '  |  **Task ID:** `' + task.id + '`\n\n' +
-              '📌 **目的:** ' + intent + '\n\n' +
-              '📑 **范围:** ' + inScope + '\n\n' +
-              '🔍 **验收:** ' + verifyType + ' 类型 (' + checkCount + ' 项检查)'
-          },
-          { tag: 'hr' },
-          {
-            tag: 'note',
-            elements: [
-              { tag: 'plain_text', content: '👉 在群里 @kola 回复: "确认 ' + task.id + '" 或 "拒绝 ' + task.id + ' 原因"' }
-            ]
+              '📌 **目的:** ' + intent.substring(0, 150) + '\n\n' +
+              '📑 **范围:** ' + inScope.substring(0, 200) + (inScope.length > 200 ? '...' : '') + '\n'
           }
         ]
       }
     };
+
+    // 添加 Approach（如果有）
+    if (approach && approach.length > 10) {
+      card.card.elements.push({
+        tag: 'markdown',
+        content: '🛠️ **方案:** ' + approach.substring(0, 150) + (approach.length > 150 ? '...' : '')
+      });
+    }
+
+    // 添加 Tasks
+    if (tasksText) {
+      card.card.elements.push({
+        tag: 'markdown',
+        content: '📝 **任务:**\n' + tasksText
+      });
+    }
+
+    // 验收信息 + 操作提示
+    card.card.elements.push(
+      { tag: 'hr' },
+      {
+        tag: 'markdown',
+        content: '🔍 **验收:** ' + verifyType + ' 类型 (' + checkCount + ' 项检查)'
+      },
+      {
+        tag: 'note',
+        elements: [
+          { tag: 'plain_text', content: '👉 在群里 @kola 回复: "确认 ' + task.id + '" 或 "拒绝 ' + task.id + ' 原因"' }
+        ]
+      }
+    );
 
     // 通过 webhook 发送卡片到飞书群
     const https = require('https');
