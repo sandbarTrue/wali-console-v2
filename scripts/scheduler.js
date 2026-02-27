@@ -554,6 +554,7 @@ function createExecutionsForTask(task) {
         executor: 'wake-ceo',
         model: 'glm-5',
         state: 'pending',
+        name: '调研: ' + description,
         description: '调研: ' + description,
         order: 1
       }];
@@ -568,6 +569,7 @@ function createExecutionsForTask(task) {
           executor: 'coco',
           model: 'gpt-5',
           state: 'pending',
+          name: '编码: ' + description,
           description: '编码: ' + description,
           order: 1
         },
@@ -577,6 +579,7 @@ function createExecutionsForTask(task) {
           executor: 'script',
           state: 'pending',
           depends_on: [task.id + '-coding-1'],
+          name: '自动验证',
           description: '自动验证',
           order: 2
         }
@@ -589,6 +592,7 @@ function createExecutionsForTask(task) {
         type: 'ops',
         executor: 'wake-ceo',
         state: 'pending',
+        name: '运维: ' + description,
         description: '运维: ' + description,
         order: 1
       }];
@@ -841,7 +845,7 @@ function getExecutionDescription(task, execution) {
       if (fs.existsSync(proposalPath)) {
         const content = fs.readFileSync(proposalPath, 'utf-8');
         // 尝试匹配 execution 对应的部分
-        const execRegex = new RegExp('##\\s*' + execution.name + '[\\s\\S]*?(?=##|$)', 'i');
+        const execRegex = new RegExp('##\\s*' + (execution.description || execution.name || execution.id) + '[\\s\\S]*?(?=##|$)', 'i');
         const match = content.match(execRegex);
         if (match) {
           return match[0].trim();
@@ -853,7 +857,7 @@ function getExecutionDescription(task, execution) {
   }
 
   // 返回基本的 execution 描述
-  return 'Execution: ' + execution.name + '\nTask: ' + task.name + '\nTask ID: ' + task.id + '\nExecution ID: ' + execution.id;
+  return 'Execution: ' + (execution.description || execution.name || execution.id) + '\nTask: ' + (task.name || task.title) + '\nTask ID: ' + task.id + '\nExecution ID: ' + execution.id;
 }
 
 // 启动一个 execution

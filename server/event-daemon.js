@@ -35,7 +35,7 @@ const ARCHIVE_DIR = '/tmp/event-archive';
 const TASK_DONE_PATTERN = /^task-done-.*\.json$/;
 const EVENT_LOG = '/tmp/event-daemon-events.jsonl';
 const DEADLETTER_LOG = '/tmp/event-daemon-deadletter.jsonl';
-const SCRIPTS_DIR = path.join(__dirname, 'scripts');
+const SCRIPTS_DIR = path.join(__dirname, '../scripts');
 const BACKEND_WEBHOOK = 'https://open.feishu.cn/open-apis/bot/v2/hook/2a1cf352-50ab-49a4-a650-512d815096cf';
 
 // ========== 任务同步到 Hub ==========
@@ -52,7 +52,7 @@ function mapTaskState(state) {
     case 'PENDING_PROPOSAL_REVIEW': return 'pending_approval';
     case 'APPROVED':
     case 'REGISTERED': return 'registered';
-    case 'EXECUTING': return 'active';
+    case 'EXECUTING': return 'executing';
     case 'CODE_DONE':
     case 'AUTO_VERIFYING': return 'verifying';
     case 'MANUAL_VERIFYING': return 'verifying';

@@ -1,7 +1,8 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useConsole, useAgentState } from '@/lib/console-provider';
+import ReactMarkdown from 'react-markdown';
 
 // ========== Helper Functions ==========
 
@@ -324,10 +325,24 @@ function ProposalCard({ proposal, content }: { proposal?: string; content?: stri
           </button>
         )}
       </div>
-      <div className="p-3">
-        <pre className="text-[11px] text-[#8b949e] whitespace-pre-wrap font-sans leading-relaxed">
-          {expanded ? displayContent : preview}
-        </pre>
+      <div className="p-3 prose prose-invert prose-xs max-w-none
+        [&_h1]:text-sm [&_h1]:text-white [&_h1]:mt-2 [&_h1]:mb-1
+        [&_h2]:text-xs [&_h2]:text-cyan-400 [&_h2]:mt-2 [&_h2]:mb-1
+        [&_h3]:text-xs [&_h3]:text-[#8b949e] [&_h3]:mt-1 [&_h3]:mb-0.5
+        [&_p]:text-[11px] [&_p]:text-[#8b949e] [&_p]:my-1 [&_p]:leading-relaxed
+        [&_ul]:text-[11px] [&_ul]:text-[#8b949e] [&_ul]:my-1 [&_ul]:pl-4
+        [&_ol]:text-[11px] [&_ol]:text-[#8b949e] [&_ol]:my-1 [&_ol]:pl-4
+        [&_li]:text-[11px] [&_li]:my-0.5
+        [&_code]:text-[10px] [&_code]:bg-[#21262d] [&_code]:px-1 [&_code]:py-0.5 [&_code]:rounded
+        [&_pre]:text-[10px] [&_pre]:bg-[#0d1117] [&_pre]:p-2 [&_pre]:rounded [&_pre]:border [&_pre]:border-[#21262d]
+        [&_strong]:text-white
+        [&_table]:text-[10px] [&_table]:w-full
+        [&_th]:text-left [&_th]:text-[#8b949e] [&_th]:border-b [&_th]:border-[#21262d] [&_th]:px-2 [&_th]:py-1
+        [&_td]:text-[#8b949e] [&_td]:border-b [&_td]:border-[#21262d] [&_td]:px-2 [&_td]:py-1
+        [&_hr]:border-[#21262d] [&_hr]:my-2
+        [&_blockquote]:border-l-2 [&_blockquote]:border-[#30363d] [&_blockquote]:pl-3 [&_blockquote]:text-[#6e7681]
+        ">
+        <ReactMarkdown>{expanded ? displayContent : preview}</ReactMarkdown>
       </div>
     </div>
   );
