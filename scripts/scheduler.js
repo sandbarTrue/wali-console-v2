@@ -271,6 +271,9 @@ function extractSection(content, sectionName) {
 }
 
 // 发送审批请求通知
+// 飞书群 Webhook 地址（用于发送审批卡片）
+const FEISHU_WEBHOOK = 'https://open.larkoffice.com/open-apis/bot/v2/hook/b524be51-7663-4b58-8c97-292d20a20fae';
+
 function sendApprovalRequest(task) {
   const proposalPath = path.join(PROPOSALS_DIR, task.id + '.md');
 
@@ -288,38 +291,78 @@ function sendApprovalRequest(task) {
     const verifyMatch = proposal.match(/verify:\s*\n\s*type:\s*(\w+)/);
     const verifyType = verifyMatch ? verifyMatch[1] : '未知';
     const checkCount = (proposal.match(/- name:/g) || []).length;
-
     const taskType = (task.type || 'feature').toLowerCase();
 
-    // 通过 wake-ceo 唤醒 Kola，让 Kola 发飞书卡片
-    const wakeMsg = '📋 APPROVAL_REQUEST: ' + task.id + '\n' +
-      'name: ' + task.name + '\n' +
-      'type: ' + taskType + '\n' +
-      'intent: ' + intent + '\n' +
-      'scope: ' + inScope + '\n' +
-      'verify: ' + verifyType + ' (' + checkCount + ' checks)\n' +
-      '请发送飞书审批卡片给搞钱大王。';
+    // 类型标签颜色
+    const typeColors = { research: 'turquoise', bugfix: 'red', feature: 'blue', ops: 'purple' };
+    const headerColor = typeColors[taskType] || 'orange';
 
-    execFile('bash', [WAKE_CEO_SH_PATH, task.id, 'approval', wakeMsg], { timeout: 15000 }, (err) => {
-      if (err) {
-        log('Failed to wake CEO for approval:', err.message);
-        // fallback: 尝试 notify.sh
-        try {
-          const fallbackMsg = '📋 新提案待确认: ' + task.name + '\n\n' +
-            '📌 目的: ' + intent + '\n' +
-            '📑 范围: ' + inScope + '\n' +
-            '🔍 验收: ' + verifyType + ' 类型 (' + checkCount + ' 项检查)\n\n' +
-            '👉 在群里 @kola 回复"确认 ' + task.id + '" 开干\n' +
-            '🔗 Task ID: ' + task.id;
-          execFileSync('bash', [NOTIFY_SH_PATH, fallbackMsg, '--dm']);
-        } catch (e2) {
-          log('Fallback notify also failed:', e2.message);
-        }
-      } else {
-        log('CEO woken for approval of task:', task.id);
+    // 构建飞书互动卡片
+    const card = {
+      msg_type: 'interactive',
+      card: {
+        config: { wide_screen_mode: true },
+        header: {
+          title: { tag: 'plain_text', content: '📋 新提案待确认: ' + task.name },
+          template: headerColor
+        },
+        elements: [
+          {
+            tag: 'markdown',
+            content: '**类型:** ' + taskType + '  |  **Task ID:** `' + task.id + '`\n\n' +
+              '📌 **目的:** ' + intent + '\n\n' +
+              '📑 **范围:** ' + inScope + '\n\n' +
+              '🔍 **验收:** ' + verifyType + ' 类型 (' + checkCount + ' 项检查)'
+          },
+          { tag: 'hr' },
+          {
+            tag: 'note',
+            elements: [
+              { tag: 'plain_text', content: '👉 在群里 @kola 回复: "确认 ' + task.id + '" 或 "拒绝 ' + task.id + ' 原因"' }
+            ]
+          }
+        ]
       }
+    };
+
+    // 通过 webhook 发送卡片到飞书群
+    const https = require('https');
+    const cardData = JSON.stringify(card);
+    const urlObj = new URL(FEISHU_WEBHOOK);
+
+    const req = https.request({
+      hostname: urlObj.hostname,
+      path: urlObj.pathname,
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Content-Length': Buffer.byteLength(cardData)
+      }
+    }, (res) => {
+      let body = '';
+      res.on('data', (chunk) => body += chunk);
+      res.on('end', () => {
+        try {
+          const result = JSON.parse(body);
+          if (result.code === 0) {
+            log('Approval card sent to Feishu for task:', task.id);
+          } else {
+            log('Feishu webhook error:', body);
+          }
+        } catch (e) {
+          log('Feishu webhook response parse error:', body);
+        }
+      });
     });
 
+    req.on('error', (e) => {
+      log('Feishu webhook request failed:', e.message);
+    });
+
+    req.write(cardData);
+    req.end();
+
+    log('Approval request sent for task:', task.id);
     return true;
   } catch (e) {
     log('Failed to send approval request:', e.message);
