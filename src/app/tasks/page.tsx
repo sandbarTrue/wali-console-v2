@@ -158,12 +158,22 @@ function ExecutionCard({ exec, defaultOpen = false }: { exec: any; defaultOpen?:
         </span>
 
         {/* Expand Arrow */}
-        {hasSteps && (
+        {(hasSteps || exec.prompt) && (
           <span className={`text-[#484f58] text-xs transition-transform ${open ? 'rotate-180' : ''}`}>
             ▼
           </span>
         )}
       </div>
+
+      {/* Prompt 展示 */}
+      {open && exec.prompt && (
+        <div className="px-3 pb-3 pt-1 bg-[#0d1117] border-t border-[#21262d]">
+          <div className="text-[10px] text-cyan-400 font-medium mb-1">📝 下发 Prompt</div>
+          <pre className="text-[11px] text-[#8b949e] whitespace-pre-wrap font-mono leading-relaxed max-h-40 overflow-y-auto bg-[#161b22] rounded p-2 border border-[#21262d]">
+            {exec.prompt}
+          </pre>
+        </div>
+      )}
 
       {/* Expanded L3 Steps */}
       {hasSteps && open && (
@@ -316,7 +326,7 @@ function ProposalCard({ proposal, content }: { proposal?: string; content?: stri
       </div>
       <div className="p-3">
         <pre className="text-[11px] text-[#8b949e] whitespace-pre-wrap font-sans leading-relaxed">
-          {expanded ? proposal : preview}
+          {expanded ? displayContent : preview}
         </pre>
       </div>
     </div>

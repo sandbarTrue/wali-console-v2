@@ -102,6 +102,10 @@ function convertExecutionFormat(exec) {
     files_changed: exec.files_changed,
     lines_added: exec.lines_added,
     lines_removed: exec.lines_removed,
+    prompt: exec.prompt || null,
+    started_at: exec.started_at || exec.start_time || null,
+    finished_at: exec.finished_at || exec.end_time || null,
+    type: exec.type || null,
   };
 }
 
@@ -126,8 +130,8 @@ function convertTaskFormat(task) {
     executionDetails: Array.isArray(task.executions) ? task.executions.map(convertExecutionFormat) : Array.isArray(task.executionDetails) ? task.executionDetails.map(convertExecutionFormat) : [],
     verify_reports: Array.isArray(task.verify_reports) ? task.verify_reports
       : Array.isArray(task.verify_report) ? task.verify_report
-      : typeof task.verify_report === 'string' ? [{ result: 'pass', summary: task.verify_report, timestamp: task.finished_at || new Date().toISOString() }]
-      : typeof task.verify_reports === 'string' ? [{ result: 'pass', summary: task.verify_reports, timestamp: task.finished_at || new Date().toISOString() }]
+      : typeof task.verify_report === 'string' ? [{ result: task.verify_result?.pass ? 'PASS' : 'FAIL', summary: (() => { try { const fp = task.verify_report.startsWith('/') ? task.verify_report : path.join('/root/.openclaw/workspace', task.verify_report); return fs.existsSync(fp) ? fs.readFileSync(fp, 'utf-8').substring(0, 3000) : task.verify_report; } catch { return task.verify_report; } })(), timestamp: task.finished_at || new Date().toISOString(), verify_result: task.verify_result || null }]
+      : typeof task.verify_reports === 'string' ? [{ result: task.verify_result?.pass ? 'PASS' : 'FAIL', summary: (() => { try { const fp = task.verify_reports.startsWith('/') ? task.verify_reports : path.join('/root/.openclaw/workspace', task.verify_reports); return fs.existsSync(fp) ? fs.readFileSync(fp, 'utf-8').substring(0, 3000) : task.verify_reports; } catch { return task.verify_reports; } })(), timestamp: task.finished_at || new Date().toISOString(), verify_result: task.verify_result || null }]
       : [],
   };
   // 直接透传其他可能字段

@@ -616,6 +616,22 @@ function startCoco(task, execution, taskDescription) {
   
   log('Starting Coco for', task.id, 'in session', sessionName);
   
+  // 记录实际 prompt 到 execution
+  {
+    const q = readTaskQueue();
+    const t = getTaskState(q, task.id);
+    if (t) {
+      const execs = getExecutions(t);
+      const e = execs && execs.find(ex => ex.id === execution.id);
+      if (e) {
+        e.prompt = taskDescription;
+        e.started_at = new Date().toISOString();
+        if (!t.executions) t.executions = execs;
+        writeTaskQueue(q);
+      }
+    }
+  }
+  
   // 用 screen 启动 coco -p --yolo
   execFile('screen', [
     '-dmS', sessionName,
@@ -650,6 +666,22 @@ function startCoco(task, execution, taskDescription) {
 // Wake CEO (通知 Kola/Opus 手动处理)
 function startWakeCeo(task, execution, taskDescription) {
   log('Waking CEO for task:', task.id, 'type:', execution.type);
+  
+  // 记录 prompt
+  {
+    const q = readTaskQueue();
+    const t = getTaskState(q, task.id);
+    if (t) {
+      const execs = getExecutions(t);
+      const e = execs && execs.find(ex => ex.id === execution.id);
+      if (e) {
+        e.prompt = taskDescription;
+        e.started_at = new Date().toISOString();
+        if (!t.executions) t.executions = execs;
+        writeTaskQueue(q);
+      }
+    }
+  }
   
   const msg = '📋 新任务需要处理:\n' +
     '任务: ' + task.name + '\n' +
