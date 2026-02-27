@@ -514,10 +514,10 @@ export default function ModelsPage() {
                               {formatTokens(model._outputTokens || 0)}
                             </td>
                             <td className="py-3 px-3 text-right text-[#8b949e]">
-                              {(model._callsToday || 0).toLocaleString()}
+                              {model._costToday ? `$${model._costToday.toFixed(1)}` : formatTokens(model.tokensUsedToday || 0)}
                             </td>
                             <td className="py-3 px-3 text-right text-[#8b949e]">
-                              {(model._callsWeek || 0).toLocaleString()}
+                              {model._costWeek ? `$${model._costWeek.toFixed(1)}` : formatTokens(model.tokensUsedWeek || 0)}
                             </td>
                             <td className="py-3 px-3 text-right">
                               <span className={(model._cost || 0) > 0 ? 'text-orange-400 font-medium' : 'text-green-400'}>
@@ -569,9 +569,9 @@ export default function ModelsPage() {
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mt-4">
               <div className="bg-[#0d1117] rounded-lg p-3 border border-[#21262d]">
-                <div className="text-xs text-[#6e7681]">总调用</div>
+                <div className="text-xs text-[#6e7681]">总对话</div>
                 <div className="text-xl font-bold text-white mt-1">
-                  {activeModels.reduce((s, m) => s + (m._calls || 0), 0).toLocaleString()}
+                  {(stats as any)?.sessions?.total || activeModels.reduce((s, m) => s + (m._calls || 0), 0).toLocaleString()}
                 </div>
               </div>
               <div className="bg-[#0d1117] rounded-lg p-3 border border-[#21262d]">

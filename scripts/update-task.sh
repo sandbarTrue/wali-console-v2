@@ -53,3 +53,28 @@ if task_section_start >= 0:
 else:
     print(f"Task '{TASK_ID}' not found in TASK.md")
 PYEOF
+
+# === 同步更新 task-queue.json ===
+QUEUE_FILE="/root/.openclaw/workspace/task-queue.json"
+if [ -f "$QUEUE_FILE" ]; then
+  python3 << PYEOF2
+import json
+task_id = "$TASK_ID"
+status = "$STATUS"
+state_map = {"done": "COMPLETED", "failed": "FAILED"}
+new_state = state_map.get(status, status.upper())
+
+with open("$QUEUE_FILE", "r") as f:
+    data = json.load(f)
+
+for task in data["tasks"]:
+    if task["id"] == task_id:
+        task["state"] = new_state
+        break
+
+with open("$QUEUE_FILE", "w") as f:
+    json.dump(data, f, ensure_ascii=False, indent=2)
+
+print(f"Updated {task_id} to {new_state} in task-queue.json")
+PYEOF2
+fi

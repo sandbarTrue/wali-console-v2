@@ -34,10 +34,10 @@ export default function ModelRanking({
   const [expanded, setExpanded] = useState(false);
   const [expandedModel, setExpandedModel] = useState<string | null>(null);
 
-  // Sort by calls
+  // Sort by cost (fallback to output tokens)
   const sortedModels = [...models]
-    .filter(m => (m._calls || 0) > 0 || m.tokensUsedMonth > 0)
-    .sort((a, b) => (b._calls || 0) - (a._calls || 0));
+    .filter(m => (m._calls || 0) > 0 || m.tokensUsedMonth > 0 || (m._cost || 0) > 0)
+    .sort((a, b) => (b._cost || 0) - (a._cost || 0) || (b._outputTokens || 0) - (a._outputTokens || 0));
 
   const displayModels = expanded ? sortedModels : sortedModels.slice(0, maxItems);
   const hasMore = sortedModels.length > maxItems;
@@ -65,7 +65,7 @@ export default function ModelRanking({
             <tr className="text-gray-500 border-b border-[#21262d]">
               <th className="text-left py-2 px-2 font-medium w-10">#</th>
               <th className="text-left py-2 px-2 font-medium">模型</th>
-              <th className="text-right py-2 px-2 font-medium">调用次数</th>
+              {totalCalls > 0 && <th className="text-right py-2 px-2 font-medium">调用次数</th>}
               <th className="text-right py-2 px-2 font-medium">输入</th>
               <th className="text-right py-2 px-2 font-medium">输出</th>
               <th className="text-right py-2 px-2 font-medium">费用</th>
@@ -99,9 +99,11 @@ export default function ModelRanking({
                         )}
                       </div>
                     </td>
+                    {totalCalls > 0 && (
                     <td className="py-2 px-2 text-right text-white font-mono">
                       {(model._calls || 0).toLocaleString()}
                     </td>
+                    )}
                     <td className="py-2 px-2 text-right text-gray-400 font-mono">
                       {formatTokens(model._inputTokens || 0)}
                     </td>
@@ -122,9 +124,11 @@ export default function ModelRanking({
                         <span className="text-gray-500 text-[10px]">└</span>
                         <span className="text-gray-400 ml-1 text-[11px] truncate max-w-[180px]">{sub.name || sub}</span>
                       </td>
+                      {totalCalls > 0 && (
                       <td className="py-1.5 px-2 text-right text-gray-500 font-mono text-[11px]">
                         {(sub.calls || 0).toLocaleString()}
                       </td>
+                      )}
                       <td className="py-1.5 px-2 text-right text-gray-500 font-mono text-[11px]">
                         {formatTokens(sub.input_tokens || 0)}
                       </td>
@@ -145,9 +149,11 @@ export default function ModelRanking({
               <td className="py-2 px-2" colSpan={2}>
                 <span className="text-gray-400">合计 {sortedModels.length} 个模型</span>
               </td>
+              {totalCalls > 0 && (
               <td className="py-2 px-2 text-right text-white font-mono">
                 {totalCalls.toLocaleString()}
               </td>
+              )}
               <td className="py-2 px-2 text-right text-gray-400 font-mono">
                 {formatTokens(totalInputTokens)}
               </td>
