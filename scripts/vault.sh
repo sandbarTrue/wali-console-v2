@@ -166,6 +166,11 @@ out = {
 }
 
 print(json.dumps(out, ensure_ascii=False, indent=2, sort_keys=True))
+
+# 如果没有任何数据，返回非零退出码
+has_data = bool(critical or decisions or constraints or checkpoints)
+if not has_data:
+    sys.exit(1)
 PY
 }
 

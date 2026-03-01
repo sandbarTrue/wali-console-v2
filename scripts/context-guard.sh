@@ -561,6 +561,22 @@ PY
   )"
 
   printf '%s\n' "$summary"
+
+  # 如果没有任何有效数据（vault 为空 + progress 为空），返回非零退出码
+  local has_data
+  has_data="$(
+    SUMMARY="$summary" python3 -c "
+import json, os
+s = json.loads(os.environ.get('SUMMARY','{}'))
+v = s.get('vault') or {}
+has = bool(v.get('checkpoint') or v.get('critical') or v.get('decisions') or s.get('planProgress'))
+print('1' if has else '0')
+"
+  )"
+  if [[ "$has_data" == "0" ]]; then
+    log_error "任务 $task_id 无任何可恢复数据"
+    return 1
+  fi
 }
 
 cmd_replay() {
