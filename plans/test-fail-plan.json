@@ -1,0 +1,46 @@
+{
+  "taskId": "test-fail-task-001",
+  "title": "测试验证失败情况",
+  "createdAt": "2025-02-28T10:30:00.000Z",
+  "status": "draft",
+  "complexity": "low",
+  "steps": [],
+  "checklist": [
+    {
+      "id": "C01",
+      "description": "成功检查",
+      "type": "auto",
+      "verify_command": "echo success",
+      "expected": "success",
+      "status": "pending",
+      "actual": null
+    },
+    {
+      "id": "C02",
+      "description": "失败检查",
+      "type": "auto",
+      "verify_command": "echo failure",
+      "expected": "success",
+      "status": "pending",
+      "actual": null
+    },
+    {
+      "id": "C03",
+      "description": "退出码检查失败",
+      "type": "auto",
+      "verify_command": "false",
+      "expected": "exit code 0",
+      "status": "pending",
+      "actual": null
+    },
+    {
+      "id": "C04",
+      "description": "截图检查",
+      "type": "screenshot",
+      "verify_command": "",
+      "expected": "UI一致",
+      "status": "pending",
+      "actual": null
+    }
+  ]
+}

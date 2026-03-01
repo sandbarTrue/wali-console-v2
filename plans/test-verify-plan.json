@@ -1,0 +1,46 @@
+{
+  "taskId": "test-verify-task-001",
+  "title": "测试验证运行器",
+  "createdAt": "2025-02-28T10:30:00.000Z",
+  "status": "draft",
+  "complexity": "low",
+  "steps": [],
+  "checklist": [
+    {
+      "id": "C01",
+      "description": "config 目录存在",
+      "type": "auto",
+      "verify_command": "ls -d config",
+      "expected": "config",
+      "status": "pending",
+      "actual": null
+    },
+    {
+      "id": "C02",
+      "description": "package.json 文件存在",
+      "type": "auto",
+      "verify_command": "test -f package.json && echo 'exists'",
+      "expected": "exists",
+      "status": "pending",
+      "actual": null
+    },
+    {
+      "id": "C03",
+      "description": "运行 ls 命令成功",
+      "type": "auto",
+      "verify_command": "ls",
+      "expected": "exit code 0",
+      "status": "pending",
+      "actual": null
+    },
+    {
+      "id": "C04",
+      "description": "需要人工评审",
+      "type": "review",
+      "verify_command": "",
+      "expected": "人工确认",
+      "status": "pending",
+      "actual": null
+    }
+  ]
+}

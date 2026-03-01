@@ -271,8 +271,38 @@ function extractSection(content, sectionName) {
 }
 
 // 发送审批请求通知
-// 飞书群 Webhook 地址（用于发送审批卡片）
-const FEISHU_WEBHOOK = 'https://open.larkoffice.com/open-apis/bot/v2/hook/b524be51-7663-4b58-8c97-292d20a20fae';
+// 飞书 IM API 配置
+const NOTIFY_CHAT_ID = process.env.NOTIFY_CHAT_ID || 'oc_65c02a2595b09ed2cc8efc4871363e4c';
+const SCHED_APP_ID = process.env.FEISHU_APP_ID || 'cli_a3107947517f500e';
+const SCHED_APP_SECRET = process.env.FEISHU_APP_SECRET || (() => {
+  try { return JSON.parse(fs.readFileSync('/root/.openclaw/openclaw.json', 'utf8')).channels.feishu.appSecret; } catch(e) { return ''; }
+})();
+
+var _schedToken = null;
+var _schedTokenExpiry = 0;
+function getSchedulerToken(callback) {
+  var now = Date.now();
+  if (_schedToken && now < _schedTokenExpiry) return callback(null, _schedToken);
+  var https = require('https');
+  var body = JSON.stringify({ app_id: SCHED_APP_ID, app_secret: SCHED_APP_SECRET });
+  var req = https.request({
+    hostname: 'open.feishu.cn', path: '/open-apis/auth/v3/tenant_access_token/internal',
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) }
+  }, function(res) {
+    var data = '';
+    res.on('data', function(c) { data += c; });
+    res.on('end', function() {
+      try {
+        var j = JSON.parse(data);
+        if (j.tenant_access_token) { _schedToken = j.tenant_access_token; _schedTokenExpiry = now + 5400000; callback(null, _schedToken); }
+        else callback(new Error('no token'));
+      } catch(e) { callback(e); }
+    });
+  });
+  req.on('error', callback);
+  req.write(body);
+  req.end();
+}
 
 function sendApprovalRequest(task) {
   const proposalPath = path.join(PROPOSALS_DIR, task.id + '.md');
@@ -388,42 +418,48 @@ function sendApprovalRequest(task) {
       }
     );
 
-    // 通过 webhook 发送卡片到飞书群
-    const https = require('https');
-    const cardData = JSON.stringify(card);
-    const urlObj = new URL(FEISHU_WEBHOOK);
-
-    const req = https.request({
-      hostname: urlObj.hostname,
-      path: urlObj.pathname,
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Content-Length': Buffer.byteLength(cardData)
-      }
-    }, (res) => {
-      let body = '';
-      res.on('data', (chunk) => body += chunk);
-      res.on('end', () => {
-        try {
-          const result = JSON.parse(body);
-          if (result.code === 0) {
-            log('Approval card sent to Feishu for task:', task.id);
-          } else {
-            log('Feishu webhook error:', body);
-          }
-        } catch (e) {
-          log('Feishu webhook response parse error:', body);
-        }
+    // 通过 IM API 发送卡片到飞书群
+    getSchedulerToken(function(err, token) {
+      if (err) { log('Failed to get token for approval card:', err.message); return; }
+      const https = require('https');
+      const msgBody = JSON.stringify({
+        receive_id: NOTIFY_CHAT_ID,
+        msg_type: 'interactive',
+        content: JSON.stringify(card.card)
       });
-    });
+      const req = https.request({
+        hostname: 'open.feishu.cn',
+        path: '/open-apis/im/v1/messages?receive_id_type=chat_id',
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer ' + token,
+          'Content-Length': Buffer.byteLength(msgBody)
+        }
+      }, (res) => {
+        let body = '';
+        res.on('data', (chunk) => body += chunk);
+        res.on('end', () => {
+          try {
+            const result = JSON.parse(body);
+            if (result.code === 0) {
+              log('Approval card sent to Feishu for task:', task.id);
+            } else {
+              log('Feishu IM API error:', body);
+            }
+          } catch (e) {
+            log('Feishu IM API response parse error:', body);
+          }
+        });
+      });
 
-    req.on('error', (e) => {
-      log('Feishu webhook request failed:', e.message);
-    });
+      req.on('error', (e) => {
+        log('Feishu IM API request failed:', e.message);
+      });
 
-    req.write(cardData);
-    req.end();
+      req.write(msgBody);
+      req.end();
+    });
 
     log('Approval request sent for task:', task.id);
     return true;

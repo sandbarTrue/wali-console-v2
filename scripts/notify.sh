@@ -18,14 +18,15 @@ APPROVAL_TASK_ID=""
 FINAL_REVIEW_TASK_ID=""
 WORKSPACE="/root/.openclaw/workspace"
 PROPOSALS_DIR="$WORKSPACE/proposals"
-WEBHOOK="https://open.larkoffice.com/open-apis/bot/v2/hook/e3ce5aa5-27f7-4bf3-a5e9-ee18675a1138"
+# 默认目标群（Kola管理后台）
+TARGET_CHAT_ID="${NOTIFY_CHAT_ID:-oc_65c02a2595b09ed2cc8efc4871363e4c}"
 
-# 搞钱大王的 Open ID（用于私信）
-CEO_OPEN_ID="ou_527bdc608e85214fb4849d3d2613bb55"
+# 周军的 Open ID（用于私信）
+CEO_OPEN_ID="ou_a9c16b75a237982f33707428447e68ba"
 
-# 飞书 App 凭证（使用 OpenClaw 的 App，已和搞钱大王建立会话）
-FEISHU_APP_ID="cli_a91cd9c68338dcca"
-FEISHU_APP_SECRET="dzh1bwqpnECveFkE8Hx6IecOgBkzgXNm"
+# 飞书 App 凭证（从 OpenClaw 配置读取）
+FEISHU_APP_ID="${FEISHU_APP_ID:-cli_a3107947517f500e}"
+FEISHU_APP_SECRET="${FEISHU_APP_SECRET:-$(python3 -c "import json; print(json.load(open('/root/.openclaw/openclaw.json'))['channels']['feishu']['appSecret'])" 2>/dev/null)}"
 
 # 解析参数（支持 --dm 在消息前面或后面）
 while [ $# -gt 0 ]; do
@@ -271,25 +272,60 @@ print(result.stdout)
     fi
 }
 
-# 发送飞书消息到群 webhook（markdown 格式）
-send_webhook() {
+# 发送飞书消息到群（通过 IM API）
+send_to_group() {
     local msg="$1"
-    # 转义消息用于 JSON
-    local escaped=$(echo "$msg" | python3 -c "import json,sys; print(json.dumps(sys.stdin.read()))")
-    
-    # 构造 JSON payload
-    local payload='{"msg_type":"interactive","card":{"elements":[{"tag":"div","text":{"content":'$escaped',"tag":"lark_md"}}]}}'
-    
-    curl -s -X POST "$WEBHOOK" \
+
+    local TOKEN=$(curl -s -X POST "https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal" \
         -H "Content-Type: application/json" \
-        -d "$payload" > /dev/null 2>&1
-    echo "Webhook notification sent"
+        -d "{\"app_id\":\"$FEISHU_APP_ID\",\"app_secret\":\"$FEISHU_APP_SECRET\"}" | \
+        python3 -c "import json,sys; print(json.load(sys.stdin).get('tenant_access_token',''))" 2>/dev/null)
+
+    if [ -z "$TOKEN" ]; then
+        echo "Failed to get tenant_access_token for group send"
+        return 1
+    fi
+
+    local RESULT=$(python3 -c "
+import json, subprocess, sys
+msg = sys.stdin.read()
+body = {
+    'receive_id': '$TARGET_CHAT_ID',
+    'msg_type': 'interactive',
+    'content': json.dumps({
+        'elements': [{'tag': 'div', 'text': {'content': msg, 'tag': 'lark_md'}}]
+    })
+}
+result = subprocess.run([
+    'curl', '-s', '-X', 'POST',
+    'https://open.feishu.cn/open-apis/im/v1/messages?receive_id_type=chat_id',
+    '-H', 'Authorization: Bearer $TOKEN',
+    '-H', 'Content-Type: application/json',
+    '-d', json.dumps(body)
+], capture_output=True, text=True)
+print(result.stdout)
+" <<< "$msg" 2>/dev/null)
+
+    local CODE=$(echo "$RESULT" | python3 -c "import json,sys; print(json.load(sys.stdin).get('code',-1))" 2>/dev/null)
+
+    if [ "$CODE" = "0" ]; then
+        echo "Group message sent to $TARGET_CHAT_ID"
+        return 0
+    else
+        echo "Group send failed (code $CODE)"
+        return 1
+    fi
 }
 
-# 主逻辑：默认私信，失败则 fallback 到 webhook
-# （--dm 参数保留兼容但已不需要，默认就是私信优先）
-if ! send_feishu_dm "$MSG"; then
-    send_webhook "$MSG"
+# 主逻辑：
+# --dm → 私信周军，失败则 fallback 到群消息
+# 默认 → 发到群（Kola管理后台群）
+if [ "$USE_DM" = true ]; then
+    if ! send_feishu_dm "$MSG"; then
+        send_to_group "$MSG"
+    fi
+else
+    send_to_group "$MSG"
 fi
 
 echo "Notified: ${MSG:0:50}..."
