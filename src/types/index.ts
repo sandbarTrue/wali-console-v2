@@ -134,3 +134,28 @@ export interface Subscription {
   icon: string;
   quotas?: QuotaInfo[];
 }
+
+export type VerifyResult = {
+  taskId: string;
+  timestamp: string;
+  type: 'verify' | 'judge' | 'reflexion';
+  pass: boolean;
+  scores?: Record<string, number>; // judge 8 维度
+  overall?: number;
+  findings?: Finding[];
+  reflexionRounds?: number;
+};
+
+export type Finding = {
+  severity: 'high' | 'medium' | 'low';
+  file: string;
+  line?: number;
+  issue: string;
+};
+
+export type VerifySummary = {
+  total: number;
+  passed: number;
+  failed: number;
+  avgScore: number;
+};

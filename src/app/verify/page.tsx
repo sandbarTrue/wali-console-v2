@@ -1,9 +1,11 @@
 'use client';
 
 import { useState } from 'react';
-import { useAgentState } from '@/lib/console-provider';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+
+import VerifyTrend from '@/components/VerifyTrend';
+import { useAgentState } from '@/lib/console-provider';
 
 function resultBadge(result: string): { text: string; className: string } {
   switch (result) {
@@ -26,6 +28,8 @@ export default function VerifyPage() {
 
   return (
     <div className="space-y-6">
+      <VerifyTrend />
+
       {/* Header */}
       <div>
         <h1 className="text-2xl font-bold text-white">📋 验收报告</h1>

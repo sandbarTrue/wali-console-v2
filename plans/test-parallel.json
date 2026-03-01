@@ -1,0 +1,6 @@
+{
+  "todos": [
+    { "id": "P1", "task": "Parallel 1 (sleep 2)", "task_type": "feature", "deps": [] },
+    { "id": "P2", "task": "Parallel 2 (sleep 2)", "task_type": "feature", "deps": [] }
+  ]
+}

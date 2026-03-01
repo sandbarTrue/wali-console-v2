@@ -1,0 +1,8 @@
+{
+  "todos": [
+    { "id": "T1", "task": "Feature: User Model", "task_type": "feature", "deps": [] },
+    { "id": "T2", "task": "Bugfix: Login Issue", "task_type": "bugfix", "deps": [] },
+    { "id": "T3", "task": "Test: User Tests", "task_type": "test", "deps": ["T1"] },
+    { "id": "T4", "task": "Review: All Changes", "task_type": "review", "deps": ["T2", "T3"] }
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "todos": [
+    { "id": "T1", "task": "Task 1", "task_type": "feature", "deps": [] },
+    { "id": "T2", "task": "Task 2", "task_type": "feature", "deps": [] },
+    { "id": "T3", "task": "Task 3", "task_type": "feature", "deps": ["T1", "T2"] }
+  ]
+}
