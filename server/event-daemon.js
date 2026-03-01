@@ -70,7 +70,11 @@ const DEADLETTER_LOG = '/tmp/event-daemon-deadletter.jsonl';
 // Event Bus 持久化（运行时生成；JSON Lines）
 const BUS_EVENT_LOG = path.join(__dirname, 'events.log');
 const SCRIPTS_DIR = path.join(__dirname, '../scripts');
-const BACKEND_WEBHOOK = 'https://open.larkoffice.com/open-apis/bot/v2/hook/4c1aafca-75c6-413e-94f5-5e917348ba12';
+// 通知配置：统一用 IM API 发到 Kola管理后台群（不再用 webhook，webhook 绑错群了）
+const FEISHU_APP_ID = 'cli_a3107947517f500e';
+const FEISHU_APP_SECRET = '***REDACTED***';
+const NOTIFY_CHAT_ID = 'oc_65c02a2595b09ed2cc8efc4871363e4c';
+var _tenantTokenCache = { token: null, expiresAt: 0 };
 
 // ========== Agent 通信（Event Bus 升级） ==========
 /**
@@ -1020,6 +1024,41 @@ function completeOpusExecution(execId, success, result) {
 }
 
 // 发送飞书卡片通知到后端管理群
+// 获取飞书 tenant_access_token（带缓存）
+function getTenantToken(callback) {
+  var now = Date.now();
+  if (_tenantTokenCache.token && _tenantTokenCache.expiresAt > now + 60000) {
+    return callback(null, _tenantTokenCache.token);
+  }
+  var https = require('https');
+  var body = JSON.stringify({ app_id: FEISHU_APP_ID, app_secret: FEISHU_APP_SECRET });
+  var req = https.request({
+    hostname: 'open.feishu.cn',
+    path: '/open-apis/auth/v3/tenant_access_token/internal',
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) }
+  }, function(res) {
+    var data = '';
+    res.on('data', function(c) { data += c; });
+    res.on('end', function() {
+      try {
+        var r = JSON.parse(data);
+        if (r.tenant_access_token) {
+          _tenantTokenCache.token = r.tenant_access_token;
+          _tenantTokenCache.expiresAt = now + (r.expire || 7200) * 1000;
+          callback(null, r.tenant_access_token);
+        } else {
+          callback(new Error('No token: ' + data));
+        }
+      } catch(e) { callback(e); }
+    });
+  });
+  req.on('error', callback);
+  req.write(body);
+  req.end();
+}
+
+// 通过 IM API 发送飞书卡片到 Kola管理后台群
 function sendWebhookCard(title, template, fields) {
   var elements = [];
   for (var i = 0; i < fields.length; i++) {
@@ -1028,36 +1067,53 @@ function sendWebhookCard(title, template, fields) {
       text: { tag: 'lark_md', content: fields[i] }
     });
   }
-  var payload = JSON.stringify({
-    msg_type: 'interactive',
-    card: {
-      header: { title: { tag: 'plain_text', content: title }, template: template },
-      elements: elements
-    }
-  });
-
-  var req = require('http');
-  var url = new URL(BACKEND_WEBHOOK);
-  var options = {
-    hostname: url.hostname,
-    port: 443,
-    path: url.pathname,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) }
+  var card = {
+    header: { title: { tag: 'plain_text', content: title }, template: template },
+    elements: elements
   };
-  var https = require('https');
-  var request = https.request(options, function(res) {
-    var body = '';
-    res.on('data', function(chunk) { body += chunk; });
-    res.on('end', function() {
-      console.log('[webhook] Card sent (' + res.statusCode + '): ' + title);
+
+  getTenantToken(function(err, token) {
+    if (err) {
+      console.error('[notify] Failed to get token:', err.message);
+      return;
+    }
+    var payload = JSON.stringify({
+      receive_id: NOTIFY_CHAT_ID,
+      msg_type: 'interactive',
+      content: JSON.stringify(card)
     });
+    var https = require('https');
+    var req = https.request({
+      hostname: 'open.feishu.cn',
+      path: '/open-apis/im/v1/messages?receive_id_type=chat_id',
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer ' + token,
+        'Content-Length': Buffer.byteLength(payload)
+      }
+    }, function(res) {
+      var data = '';
+      res.on('data', function(c) { data += c; });
+      res.on('end', function() {
+        try {
+          var r = JSON.parse(data);
+          if (r.code === 0) {
+            console.log('[notify] Card sent to ' + NOTIFY_CHAT_ID + ': ' + title);
+          } else {
+            console.error('[notify] IM API error:', r.code, r.msg);
+          }
+        } catch(e) {
+          console.log('[notify] Card sent (' + res.statusCode + '): ' + title);
+        }
+      });
+    });
+    req.on('error', function(e) {
+      console.error('[notify] Failed to send card:', e.message);
+    });
+    req.write(payload);
+    req.end();
   });
-  request.on('error', function(e) {
-    console.error('[webhook] Failed to send card:', e.message);
-  });
-  request.write(payload);
-  request.end();
 }
 
 // 格式化耗时

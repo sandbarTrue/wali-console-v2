@@ -7,9 +7,10 @@
 
 set -euo pipefail
 
-RED='\033[0;31m'; GREEN='\033[0;32m'; BLUE='\033[0;34m'; NC='\033[0m'
+RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; BLUE='\033[0;34m'; NC='\033[0m'
 log_info()    { echo -e "${BLUE}[INFO]${NC}   $*"; }
 log_success() { echo -e "${GREEN}[SUCCESS]${NC} $*"; }
+log_warn()    { echo -e "${YELLOW}[WARN]${NC}  $*"; }
 log_error()   { echo -e "${RED}[ERROR]${NC}  $*" >&2; }
 die()         { log_error "$*"; exit 1; }
 
@@ -64,6 +65,104 @@ LOG_FILE="${LOG_DIR}/coco-${TASK_ID}.log"
 START_TIME=$(date +%s)
 START_ISO=$(date -Iseconds)
 
+extract_tokens_from_log() {
+  local log_file="$1"
+  [[ -f "$log_file" ]] || return 0
+  command -v node >/dev/null 2>&1 || return 0
+
+  LOG_FILE="$log_file" node <<'NODE'
+const fs = require('fs');
+const readline = require('readline');
+
+function asNumber(v) {
+  if (typeof v === 'number' && Number.isFinite(v)) return v;
+  if (typeof v === 'string') {
+    const n = Number(v);
+    if (Number.isFinite(n)) return n;
+  }
+  return null;
+}
+
+function pickMax(...vals) {
+  const ns = vals.map(asNumber).filter(v => v != null);
+  if (!ns.length) return null;
+  return Math.max(...ns);
+}
+
+function findTokens(obj) {
+  if (obj == null) return null;
+  if (Array.isArray(obj)) {
+    let best = null;
+    for (const it of obj) best = pickMax(best, findTokens(it));
+    return best;
+  }
+  if (typeof obj !== 'object') return null;
+
+  // 常见字段
+  let best = pickMax(
+    obj.total_tokens,
+    obj.totalTokens,
+    obj.tokens,
+    obj.total_token,
+    obj.totalToken,
+  );
+
+  // usage: prompt/completion
+  if (obj.usage && typeof obj.usage === 'object') {
+    const u = obj.usage;
+    const sumPC = pickMax(
+      (asNumber(u.prompt_tokens) != null && asNumber(u.completion_tokens) != null)
+        ? asNumber(u.prompt_tokens) + asNumber(u.completion_tokens)
+        : null,
+      u.total_tokens,
+      u.totalTokens,
+    );
+    best = pickMax(best, sumPC);
+  }
+
+  // tokens: {input, output}
+  if (obj.tokens && typeof obj.tokens === 'object' && !Array.isArray(obj.tokens)) {
+    const t = obj.tokens;
+    const sumIO = (asNumber(t.input) != null && asNumber(t.output) != null)
+      ? asNumber(t.input) + asNumber(t.output)
+      : null;
+    best = pickMax(best, sumIO, t.total, t.total_tokens);
+  }
+
+  // 深搜
+  for (const v of Object.values(obj)) {
+    best = pickMax(best, findTokens(v));
+  }
+
+  return best;
+}
+
+async function main() {
+  const file = process.env.LOG_FILE;
+  const rs = fs.createReadStream(file, { encoding: 'utf8' });
+  const rl = readline.createInterface({ input: rs, crlfDelay: Infinity });
+
+  let last = null;
+  for await (const line of rl) {
+    const s = String(line || '').trim();
+    if (!s || s[0] !== '{') continue;
+    try {
+      const obj = JSON.parse(s);
+      const tok = findTokens(obj);
+      if (tok != null && Number.isFinite(tok) && tok >= 0) last = tok;
+    } catch {
+      // ignore
+    }
+  }
+
+  if (last == null) return;
+  process.stdout.write(String(Math.floor(last)));
+}
+
+main().catch(() => {});
+NODE
+}
+
 # === 核心: trap EXIT 确保回调必执行 ===
 cleanup() {
   local exit_code=$?
@@ -87,6 +186,24 @@ cleanup() {
 DONEEOF
 
   log_info "回调文件已写入: $DONE_FILE (status=$status, ${duration}s)"
+
+  # === Token 预算记录（尽最大努力，不影响主流程退出）===
+  local tokens=""
+  tokens="$(extract_tokens_from_log "$LOG_FILE" 2>/dev/null || true)"
+  if [[ -n "${tokens:-}" ]] && [[ "${tokens}" =~ ^[0-9]+$ ]]; then
+    if [[ -x "${PROJECT_DIR}/scripts/budget-manager.sh" || -f "${PROJECT_DIR}/scripts/budget-manager.sh" ]]; then
+      bash "${PROJECT_DIR}/scripts/budget-manager.sh" record \
+        --task-id "$TASK_ID" \
+        --tokens "$tokens" \
+        --model "$MODEL" \
+        --step "${COCO_STEP:-unknown}" \
+        >/dev/null 2>&1 || log_warn "预算记录失败（已忽略）：task=$TASK_ID"
+    else
+      log_warn "未找到 budget-manager.sh，跳过预算记录"
+    fi
+  else
+    log_warn "未能从日志提取 tokens，跳过预算记录: $LOG_FILE"
+  fi
 
   # 通知机制：只写 task-done 文件，由 event-daemon 文件监听器统一处理通知
   # 不发 webhook（避免重复）、不发 Event Bus coco.completed（避免重复触发）

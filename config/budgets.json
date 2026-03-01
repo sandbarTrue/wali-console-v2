@@ -1,0 +1,9 @@
+{
+  "defaults": {
+    "feature": { "budget": 100000, "fallback_model": "deepseek-v3.2" },
+    "bugfix": { "budget": 30000, "fallback_model": "deepseek-v3.2" },
+    "test": { "budget": 20000, "fallback_model": "kimi-k2.5" },
+    "refactor": { "budget": 50000, "fallback_model": "deepseek-v3.2" }
+  },
+  "tasks": {}
+}
