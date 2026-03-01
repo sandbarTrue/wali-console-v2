@@ -37,7 +37,10 @@ if screen -list | grep -q "event-daemon"; then
     screen -S event-daemon -X quit 2>/dev/null || true
     sleep 1
 fi
-screen -dmS event-daemon bash -c "node $INSTALL_DIR/server/event-daemon.js"
+# 从 openclaw.json 读取 secret
+FEISHU_APP_SECRET=$(node -e "const c=require('/root/.openclaw/openclaw.json'); console.log(c.channels?.feishu?.appSecret || '')" 2>/dev/null)
+export FEISHU_APP_SECRET
+screen -dmS event-daemon bash -c "FEISHU_APP_SECRET='$FEISHU_APP_SECRET' node $INSTALL_DIR/server/event-daemon.js"
 echo "  ✓ Event Daemon 已启动"
 
 echo ""
