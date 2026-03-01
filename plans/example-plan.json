@@ -1,0 +1,74 @@
+{
+  "taskId": "example-task-001",
+  "title": "示例任务：实现用户登录功能",
+  "createdAt": "2025-02-28T10:30:00.000Z",
+  "status": "draft",
+  "complexity": "medium",
+  "steps": [
+    {
+      "id": "S1",
+      "title": "设计数据库表结构",
+      "description": "创建users表和sessions表",
+      "agent": "coco",
+      "model": "gpt-5.2",
+      "status": "pending",
+      "deps": [],
+      "startedAt": null,
+      "completedAt": null,
+      "result": null
+    },
+    {
+      "id": "S2",
+      "title": "实现注册API",
+      "description": "POST /api/auth/register",
+      "agent": "claude-code",
+      "model": "claude-3.7-sonnet",
+      "status": "pending",
+      "deps": ["S1"],
+      "startedAt": null,
+      "completedAt": null,
+      "result": null
+    },
+    {
+      "id": "S3",
+      "title": "实现登录API",
+      "description": "POST /api/auth/login",
+      "agent": "claude-code",
+      "model": "claude-3.7-sonnet",
+      "status": "pending",
+      "deps": ["S1"],
+      "startedAt": null,
+      "completedAt": null,
+      "result": null
+    }
+  ],
+  "checklist": [
+    {
+      "id": "C01",
+      "description": "代码通过ESLint检查",
+      "type": "auto",
+      "verify_command": "npm run lint",
+      "expected": "exit code 0",
+      "status": "pending",
+      "actual": null
+    },
+    {
+      "id": "C02",
+      "description": "所有单元测试通过",
+      "type": "auto",
+      "verify_command": "npm test",
+      "expected": "exit code 0",
+      "status": "pending",
+      "actual": null
+    },
+    {
+      "id": "C03",
+      "description": "登录页面UI截图对比",
+      "type": "screenshot",
+      "verify_command": "",
+      "expected": "UI与设计稿一致",
+      "status": "pending",
+      "actual": null
+    }
+  ]
+}

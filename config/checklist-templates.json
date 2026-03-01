@@ -1,0 +1,127 @@
+{
+  "coding": [
+    {
+      "id": "C01",
+      "description": "代码通过ESLint检查",
+      "type": "auto",
+      "verify_command": "npm run lint",
+      "expected": "exit code 0",
+      "status": "pending",
+      "actual": null
+    },
+    {
+      "id": "C02",
+      "description": "所有单元测试通过",
+      "type": "auto",
+      "verify_command": "npm test",
+      "expected": "exit code 0",
+      "status": "pending",
+      "actual": null
+    },
+    {
+      "id": "C03",
+      "description": "构建成功无错误",
+      "type": "auto",
+      "verify_command": "npm run build",
+      "expected": "exit code 0",
+      "status": "pending",
+      "actual": null
+    },
+    {
+      "id": "C04",
+      "description": "关键页面UI截图对比",
+      "type": "screenshot",
+      "verify_command": "",
+      "expected": "UI与设计稿一致",
+      "status": "pending",
+      "actual": null
+    }
+  ],
+  "research": [
+    {
+      "id": "R01",
+      "description": "有明确的结论和总结",
+      "type": "review",
+      "verify_command": "",
+      "expected": "结论清晰，有 actionable insights",
+      "status": "pending",
+      "actual": null
+    },
+    {
+      "id": "R02",
+      "description": "引用来源可信且完整",
+      "type": "review",
+      "verify_command": "",
+      "expected": "每个关键观点都有来源引用",
+      "status": "pending",
+      "actual": null
+    },
+    {
+      "id": "R03",
+      "description": "有对比分析（至少2个方案）",
+      "type": "review",
+      "verify_command": "",
+      "expected": "对比维度清晰，优劣明确",
+      "status": "pending",
+      "actual": null
+    }
+  ],
+  "deploy": [
+    {
+      "id": "D01",
+      "description": "服务存活检查",
+      "type": "auto",
+      "verify_command": "curl -f http://localhost:3000/health",
+      "expected": "HTTP 200 OK",
+      "status": "pending",
+      "actual": null
+    },
+    {
+      "id": "D02",
+      "description": "核心API接口可访问",
+      "type": "auto",
+      "verify_command": "curl -f http://localhost:3000/api/status",
+      "expected": "HTTP 200 OK with valid JSON",
+      "status": "pending",
+      "actual": null
+    },
+    {
+      "id": "D03",
+      "description": "日志无异常错误",
+      "type": "auto",
+      "verify_command": "tail -100 /var/log/app.log | grep -i error | wc -l",
+      "expected": "0",
+      "status": "pending",
+      "actual": null
+    }
+  ],
+  "docs": [
+    {
+      "id": "DOC01",
+      "description": "章节齐全，结构完整",
+      "type": "review",
+      "verify_command": "",
+      "expected": "包含概述、安装、使用、API、FAQ等基本章节",
+      "status": "pending",
+      "actual": null
+    },
+    {
+      "id": "DOC02",
+      "description": "无占位符和TODO标记",
+      "type": "auto",
+      "verify_command": "grep -r 'TODO\\|FIXME\\|XXX' docs/ | wc -l",
+      "expected": "0",
+      "status": "pending",
+      "actual": null
+    },
+    {
+      "id": "DOC03",
+      "description": "逻辑通顺，无矛盾",
+      "type": "review",
+      "verify_command": "",
+      "expected": "前后一致，示例代码可运行",
+      "status": "pending",
+      "actual": null
+    }
+  ]
+}

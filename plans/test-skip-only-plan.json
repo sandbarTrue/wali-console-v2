@@ -1,0 +1,28 @@
+{
+  "taskId": "test-skip-only-task-001",
+  "title": "测试只有skip的情况",
+  "createdAt": "2025-02-28T10:30:00.000Z",
+  "status": "draft",
+  "complexity": "low",
+  "steps": [],
+  "checklist": [
+    {
+      "id": "C01",
+      "description": "截图检查",
+      "type": "screenshot",
+      "verify_command": "",
+      "expected": "UI一致",
+      "status": "pending",
+      "actual": null
+    },
+    {
+      "id": "C02",
+      "description": "人工评审",
+      "type": "review",
+      "verify_command": "",
+      "expected": "人工确认",
+      "status": "pending",
+      "actual": null
+    }
+  ]
+}

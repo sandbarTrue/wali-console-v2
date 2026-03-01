@@ -19,6 +19,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const { execFile, execSync } = require('child_process');
+const WebSocket = require('ws');
 
 // 引入调度器
 let scheduler = null;
@@ -30,13 +31,40 @@ try {
 }
 
 const PORT = 3850;
+const WS_PORT = 3851;
 const TMP_DIR = '/tmp';
 const ARCHIVE_DIR = '/tmp/event-archive';
 const TASK_DONE_PATTERN = /^task-done-.*\.json$/;
 const EVENT_LOG = '/tmp/event-daemon-events.jsonl';
 const DEADLETTER_LOG = '/tmp/event-daemon-deadletter.jsonl';
+// Event Bus 持久化（运行时生成；JSON Lines）
+const BUS_EVENT_LOG = path.join(__dirname, 'events.log');
 const SCRIPTS_DIR = path.join(__dirname, '../scripts');
 const BACKEND_WEBHOOK = 'https://open.feishu.cn/open-apis/bot/v2/hook/2a1cf352-50ab-49a4-a650-512d815096cf';
+
+// ========== Event Bus 标准事件类型 ==========
+const EVENT_TYPES = {
+  TASK_CREATED: 'task.created',
+  TASK_UPDATED: 'task.updated',
+  PLAN_GENERATED: 'plan.generated',
+  PLAN_APPROVED: 'plan.approved',
+  CHECKLIST_REVIEWED: 'checklist.reviewed',
+  STEP_STARTED: 'step.started',
+  STEP_COMPLETED: 'step.completed',
+  VERIFY_RESULT: 'verify.result',
+  AGENT_STATUS: 'agent.status',
+  TASK_COMPLETED: 'task.completed',
+  NOTIFY_SEND: 'notify.send',
+};
+
+// ========== Event Bus 通知规则（可通过环境变量覆盖） ==========
+// - EVENT_NOTIFY_ENABLED=0 关闭所有通知
+// - EVENT_NOTIFY_TYPES=checklist.reviewed,verify.result,task.completed 仅开启白名单类型
+const EVENT_NOTIFY_ENABLED = String(process.env.EVENT_NOTIFY_ENABLED || '1') !== '0';
+const EVENT_NOTIFY_TYPES = String(process.env.EVENT_NOTIFY_TYPES || '').trim();
+const EVENT_NOTIFY_TYPE_SET = EVENT_NOTIFY_TYPES
+  ? new Set(EVENT_NOTIFY_TYPES.split(',').map(function(s) { return s.trim(); }).filter(Boolean))
+  : null;
 
 // ========== 任务同步到 Hub ==========
 const TASK_FILE = '/root/.openclaw/workspace/task-queue.json';
@@ -199,6 +227,190 @@ const state = {
   events: [],  // 最近 50 个事件
   opusExecutions: new Map(), // Opus 执行追踪: exec_id -> { task_id, start_time }
 };
+
+// WebSocket 客户端列表（广播用）
+var wss = null;
+var wsClients = new Set();
+
+function safeJson(obj) {
+  try { return JSON.stringify(obj); } catch (e) { return JSON.stringify({ type: 'error', error: 'json_stringify_failed' }); }
+}
+
+function broadcastWs(eventObj) {
+  if (!wsClients || wsClients.size === 0) return;
+  var payload = safeJson(eventObj);
+  wsClients.forEach(function(ws) {
+    try {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(payload);
+      } else {
+        wsClients.delete(ws);
+      }
+    } catch (e) {
+      wsClients.delete(ws);
+    }
+  });
+}
+
+function startWebSocketServer() {
+  if (wss) return;
+  wss = new WebSocket.Server({ port: WS_PORT });
+  wss.on('connection', function(ws) {
+    wsClients.add(ws);
+    // 客户端连接后自动订阅所有事件（默认广播所有事件）
+    ws.send(safeJson({ type: 'system.connected', timestamp: Date.now(), data: { subscribed: 'all' } }));
+    ws.on('close', function() { wsClients.delete(ws); });
+    ws.on('error', function() { wsClients.delete(ws); });
+  });
+  wss.on('listening', function() {
+    console.log('[ws] WebSocket Server listening on port ' + WS_PORT);
+  });
+  wss.on('error', function(err) {
+    console.error('[ws] WebSocket Server error:', err && err.message ? err.message : err);
+  });
+}
+
+function appendJsonl(filePath, obj) {
+  try {
+    fs.appendFileSync(filePath, safeJson(obj) + '\n');
+    return true;
+  } catch (e) {
+    console.error('[log] Failed to append jsonl:', filePath, e.message);
+    return false;
+  }
+}
+
+function isLegacyEvent(obj) {
+  // 旧事件：task_completed/task_failed/execution.complete 等，常见字段为 task_id/payload/source/session
+  if (!obj || typeof obj !== 'object') return true;
+  // Event Bus 标准字段出现时，优先按新格式处理（避免被 source/session 等字段误判为旧格式）
+  if (obj.taskId != null || obj.data != null) return false;
+  if (obj.task_id || obj.payload || obj.session || obj.source) return true;
+  // 兼容旧逻辑：已有系统可能直接 POST {type:"execution.complete", ...}
+  if (String(obj.type || '').includes('_') || String(obj.type || '').includes('execution.')) return true;
+  return false;
+}
+
+function normalizeBusEvent(input) {
+  var e = input && typeof input === 'object' ? input : {};
+  var type = String(e.type || '').trim();
+  if (!type) throw new Error('Missing field: type');
+
+  var taskId = e.taskId || e.task_id || null;
+  if (taskId != null) taskId = String(taskId);
+
+  var data = e.data != null ? e.data : (e.payload != null ? e.payload : undefined);
+  if (data != null && typeof data !== 'object') {
+    // 允许 data 透传字符串/数字，但保证是 JSON 可序列化
+    data = { value: data };
+  }
+
+  var ts = e.timestamp;
+  // 标准：timestamp 为 number（ms）。兼容：timestamp 为 ISO string。
+  if (ts == null) {
+    ts = Date.now();
+  } else if (typeof ts === 'string') {
+    var p = Date.parse(ts);
+    ts = isNaN(p) ? Date.now() : p;
+  } else if (typeof ts !== 'number') {
+    ts = Date.now();
+  }
+
+  return { type: type, taskId: taskId || undefined, data: data, timestamp: ts };
+}
+
+function shouldNotify(busEvent) {
+  if (!EVENT_NOTIFY_ENABLED) return false;
+  if (EVENT_NOTIFY_TYPE_SET && !EVENT_NOTIFY_TYPE_SET.has(busEvent.type)) return false;
+
+  if (busEvent.type === EVENT_TYPES.CHECKLIST_REVIEWED) return true;
+  if (busEvent.type === EVENT_TYPES.TASK_COMPLETED) return true;
+  if (busEvent.type === EVENT_TYPES.VERIFY_RESULT) {
+    var d = busEvent.data || {};
+    // failed 判断：status/result/ok/pass
+    if (d.status === 'failed' || d.result === 'failed') return true;
+    if (d.ok === false || d.pass === false) return true;
+    return false;
+  }
+  return false;
+}
+
+function sendBusNotification(busEvent) {
+  var taskLabel = busEvent.taskId || 'unknown';
+  var d = busEvent.data || {};
+
+  if (busEvent.type === EVENT_TYPES.CHECKLIST_REVIEWED) {
+    var fields = [
+      '**任务：** ' + taskLabel,
+      (d.result ? '**结论：** ' + String(d.result) : null),
+      (d.summary ? '**摘要：** ' + String(d.summary) : null),
+    ].filter(Boolean);
+    sendWebhookCard('✅ Checklist 审核完成: ' + taskLabel, 'green', fields);
+    return true;
+  }
+
+  if (busEvent.type === EVENT_TYPES.VERIFY_RESULT) {
+    var fields2 = [
+      '**任务：** ' + taskLabel,
+      (d.status ? '**状态：** ' + String(d.status) : (d.result ? '**结果：** ' + String(d.result) : null)),
+      (d.summary ? '**摘要：** ' + String(d.summary) : null),
+      (d.error ? '**错误：** ' + String(d.error).slice(0, 500) : null),
+    ].filter(Boolean);
+    sendWebhookCard('🚨 验证失败: ' + taskLabel, 'red', fields2);
+    return true;
+  }
+
+  if (busEvent.type === EVENT_TYPES.TASK_COMPLETED) {
+    var fields3 = [
+      '**任务：** ' + taskLabel,
+      (d.title ? '**标题：** ' + String(d.title) : null),
+      (d.duration_ms ? '**耗时：** ' + formatDuration(Number(d.duration_ms)) : null),
+      (d.cost_usd ? '**费用：** $' + Number(d.cost_usd).toFixed(2) : null),
+      (d.summary ? '**摘要：** ' + String(d.summary) : null),
+    ].filter(Boolean);
+    sendWebhookCard('✅ 任务完成: ' + taskLabel, 'green', fields3);
+    return true;
+  }
+
+  return false;
+}
+
+async function handleBusEvent(busEvent) {
+  // 1) 持久化到 server/events.log（JSONL）
+  appendJsonl(BUS_EVENT_LOG, busEvent);
+
+  // 2) 广播给所有 WebSocket 连接
+  broadcastWs(busEvent);
+
+  // 3) 按规则触发飞书通知（可选）
+  var notified = false;
+  if (shouldNotify(busEvent)) {
+    try {
+      notified = sendBusNotification(busEvent);
+      if (notified) {
+        // 额外广播一个 notify.send 事件（不再触发通知规则）
+        var notifyEvent = {
+          type: EVENT_TYPES.NOTIFY_SEND,
+          taskId: busEvent.taskId,
+          data: { channel: 'feishu', for: busEvent.type },
+          timestamp: Date.now(),
+        };
+        appendJsonl(BUS_EVENT_LOG, notifyEvent);
+        broadcastWs(notifyEvent);
+      }
+    } catch (e) {
+      console.error('[notify] Failed to send notification:', e.message);
+    }
+  }
+
+  // 让 /events 也能看到 event bus 事件（不影响旧 EVENT_LOG）
+  state.eventCount++;
+  state.lastEventTime = new Date().toISOString();
+  state.events.unshift(busEvent);
+  if (state.events.length > 50) state.events.pop();
+
+  return { notified: notified };
+}
 
 // 文件去重（debounce 3 秒）
 const recentlyProcessed = new Set();
@@ -887,10 +1099,19 @@ var server = http.createServer(async function(req, res) {
     req.on('data', function(chunk) { body += chunk; });
     req.on('end', async function() {
       try {
-        var event = JSON.parse(body);
-        event.timestamp = event.timestamp || new Date().toISOString();
-        await handleEvent(event);
-        send(200, { status: 'ok', event: event });
+        var raw = JSON.parse(body);
+
+        // 兼容旧格式：不破坏已有 /event 调用方
+        if (isLegacyEvent(raw)) {
+          raw.timestamp = raw.timestamp || new Date().toISOString();
+          await handleEvent(raw);
+          return send(200, { status: 'ok', mode: 'legacy', event: raw });
+        }
+
+        // Event Bus 标准格式：{ type, taskId?, data?, timestamp? }
+        var busEvent = normalizeBusEvent(raw);
+        var result = await handleBusEvent(busEvent);
+        return send(200, { status: 'ok', mode: 'event-bus', event: busEvent, notified: result.notified });
       } catch (e) {
         send(400, { error: e.message });
       }
@@ -1161,6 +1382,9 @@ async function main() {
   // 启动文件监听
   startFileWatcher();
 
+  // 启动 WebSocket Server（Event Bus 广播）
+  startWebSocketServer();
+
   // 启动 Screen 监控（30 秒轮询）
   setInterval(checkScreenSessions, 30000);
   console.log('[startup] Screen monitor started (30s interval)');
@@ -1216,6 +1440,9 @@ async function main() {
 process.on('SIGINT', function() {
   console.log('\n[event-daemon] Shutting down...');
   if (watchInterval) clearInterval(watchInterval);
+  try {
+    if (wss) wss.close();
+  } catch (e) {}
   server.close();
   process.exit(0);
 });
@@ -1223,6 +1450,9 @@ process.on('SIGINT', function() {
 process.on('SIGTERM', function() {
   console.log('\n[event-daemon] Received SIGTERM');
   if (watchInterval) clearInterval(watchInterval);
+  try {
+    if (wss) wss.close();
+  } catch (e) {}
   server.close();
   process.exit(0);
 });

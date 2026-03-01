@@ -1,0 +1,33 @@
+{
+  "engines": {
+    "priority_order": ["coco", "claude-code-sonnet", "claude-code-opus"],
+    "coco": { "enabled": true, "cost": "free" },
+    "claude-code-sonnet": { "enabled": true, "cost": "medium" },
+    "claude-code-opus": { "enabled": true, "cost": "high" }
+  },
+  "model_routing": {
+    "tiers": {
+      "tier1_heavy": { "models": ["gpt-5.2", "gpt-5.1"], "for": "架构设计、核心功能、复杂重构" },
+      "tier2_standard": { "models": ["deepseek-v3.2", "kimi-k2.5"], "for": "普通功能、bug fix、测试、评审" },
+      "tier3_multimodal": { "models": ["gemini-3-pro", "gemini-2.5-pro"], "for": "UI截图验证、设计稿、PDF" },
+      "tier4_experimental": { "models": ["seed-code-preview"], "for": "字节自研代码模型(待评测)" }
+    },
+    "rules": [
+      { "task_type": "architecture", "model": "gpt-5.2" },
+      { "task_type": "feature", "model": "gpt-5.2" },
+      { "task_type": "refactor", "model": "gpt-5.2" },
+      { "task_type": "bugfix", "model": "deepseek-v3.2" },
+      { "task_type": "test", "model": "deepseek-v3.2" },
+      { "task_type": "review", "model": "deepseek-v3.2" },
+      { "task_type": "ui_verify", "model": "gemini-3-pro" },
+      { "task_type": "frontend_visual", "model": "gemini-3-pro" },
+      { "task_type": "design_to_code", "model": "gemini-3-pro" }
+    ]
+  },
+  "subagent_models": {
+    "checklist-verifier": "deepseek-v3.2",
+    "test-generator": "deepseek-v3.2",
+    "code-reviewer": "deepseek-v3.2",
+    "ui-screenshot-verifier": "gemini-3-pro"
+  }
+}

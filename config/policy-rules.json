@@ -1,0 +1,9 @@
+{
+  "rules": [
+    { "id": "no-prod-delete", "pattern": "rm.*production|DROP.*TABLE.*production", "severity": "P0", "action": "block" },
+    { "id": "no-secret-change", "pattern": "env\\.production.*SECRET|PASSWORD", "severity": "P0", "action": "block" },
+    { "id": "no-prod-deploy", "pattern": "deploy.*production|kubectl.*apply.*prod", "severity": "P0", "action": "require_approval" },
+    { "id": "no-firewall-change", "pattern": "iptables|ufw|firewall", "severity": "P1", "action": "require_approval" },
+    { "id": "no-ssh-config", "pattern": "sshd_config|authorized_keys", "severity": "P1", "action": "require_approval" }
+  ]
+}
