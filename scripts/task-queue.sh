@@ -55,17 +55,25 @@ import json
 with open('/root/.openclaw/workspace/task-queue.json', 'r') as f:
     data = json.load(f)
 
-tasks = sorted(data['tasks'], key=lambda t: -t.get('priority', 0))
+def parse_priority(p):
+    """将各种格式的优先级统一转成数字: P0→0, P80→80, '80'→80, 0→0"""
+    if p is None:
+        return 50
+    s = str(p).strip().upper()
+    if s.startswith('P'):
+        s = s[1:]
+    try:
+        return int(s)
+    except ValueError:
+        return 50
 
-# 显示版本信息
-version = data.get('version', 1)
-print(f"版本: v{version}")
+tasks = sorted(data['tasks'], key=lambda t: -parse_priority(t.get('priority')))
 
 print(f"{'ID':<30} {'P':<4} {'STATE':<15} {'EXEC':<5} {'NAME'}")
 print("-" * 110)
 for t in tasks:
     tid = t['id'][:28]
-    p = t.get('priority', 0)
+    p = t.get('priority', '?')
     state = t.get('state', '?')
     exec_count = len(t.get('executions', []))
     name = t.get('name', '?')[:50]

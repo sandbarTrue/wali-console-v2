@@ -62,7 +62,7 @@ check "task-queue.json 存在且合法" \
 
 check "task-queue.sh list 可用" \
     "bash scripts/task-queue.sh list 2>&1 | head -1" \
-    "ID                             P    STATE           NAME"
+    "ID                             P    STATE           EXEC  NAME"
 
 check "task-queue.sh next-l1 可用" \
     "bash scripts/task-queue.sh next-l1 2>/dev/null; echo \$?" \
