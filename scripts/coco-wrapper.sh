@@ -88,12 +88,9 @@ DONEEOF
 
   log_info "回调文件已写入: $DONE_FILE (status=$status, ${duration}s)"
 
-  # 通知统一走 Event Bus（event-daemon 负责发飞书通知，避免重复）
-  # 不再直接发 webhook
-  curl -s -X POST http://127.0.0.1:3850/event \
-    -H 'Content-Type: application/json' \
-    -d "{\"type\":\"coco.completed\",\"taskId\":\"${TASK_ID}\",\"data\":{\"status\":\"${status}\",\"duration\":${duration},\"model\":\"${MODEL}\"}}" \
-    >/dev/null 2>&1 || true
+  # 通知机制：只写 task-done 文件，由 event-daemon 文件监听器统一处理通知
+  # 不发 webhook（避免重复）、不发 Event Bus coco.completed（避免重复触发）
+  # task-done 文件 → event-daemon processTaskDoneFile → sendWebhookCard（唯一通知路径）
 }
 trap cleanup EXIT
 
