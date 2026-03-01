@@ -71,8 +71,8 @@ const DEADLETTER_LOG = '/tmp/event-daemon-deadletter.jsonl';
 const BUS_EVENT_LOG = path.join(__dirname, 'events.log');
 const SCRIPTS_DIR = path.join(__dirname, '../scripts');
 // 通知配置：统一用 IM API 发到 Kola管理后台群（不再用 webhook，webhook 绑错群了）
-const FEISHU_APP_ID = 'cli_a3107947517f500e';
-const FEISHU_APP_SECRET = '***REDACTED***';
+const FEISHU_APP_ID = process.env.FEISHU_APP_ID || 'cli_a3107947517f500e';
+const FEISHU_APP_SECRET = process.env.FEISHU_APP_SECRET || '';
 const NOTIFY_CHAT_ID = 'oc_65c02a2595b09ed2cc8efc4871363e4c';
 var _tenantTokenCache = { token: null, expiresAt: 0 };
 

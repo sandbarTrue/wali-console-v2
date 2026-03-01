@@ -1,0 +1,37 @@
+{
+  "id": "health-check-0301",
+  "name": "系统健康检查页面",
+  "description": "给 wali-console 添加 /health 页面，展示后端服务健康状态",
+  "todos": [
+    {
+      "id": "T1",
+      "task": "创建 health-check.sh 脚本，检查 event-daemon、前端、vault 等服务状态",
+      "type": "feature",
+      "files": ["scripts/health-check.sh"],
+      "dependsOn": []
+    },
+    {
+      "id": "T2", 
+      "task": "创建 /api/health API route，调用 health-check.sh 返回 JSON",
+      "type": "feature",
+      "files": ["src/app/api/health/route.ts"],
+      "dependsOn": ["T1"]
+    },
+    {
+      "id": "T3",
+      "task": "创建 HealthCheck.tsx 组件，展示各服务状态（绿灯/红灯）",
+      "type": "feature",
+      "files": ["src/components/HealthCheck.tsx", "src/app/health/page.tsx"],
+      "dependsOn": ["T2"]
+    }
+  ],
+  "verify": {
+    "checks": [
+      {"name": "Shell 语法", "run": "bash -n scripts/health-check.sh"},
+      {"name": "TypeScript 编译", "run": "npx tsc --noEmit"},
+      {"name": "health-check.sh 可执行", "run": "bash scripts/health-check.sh"},
+      {"name": "API 返回 JSON", "run": "curl -s http://localhost:3800/api/health | jq ."},
+      {"name": "E2E 不回归", "run": "bash scripts/e2e-test-pipeline.sh"}
+    ]
+  }
+}

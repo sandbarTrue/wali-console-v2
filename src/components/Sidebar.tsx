@@ -11,6 +11,7 @@ const navItems = [
   { href: '/hub', label: 'Hub', icon: '🌐' },
   { href: '/tasks', label: '任务看板', icon: '📋' },
   { href: '/verify', label: '验证趋势', icon: '📈' },
+  { href: '/health', label: '健康检查', icon: '🏥' },
   { href: '/models', label: '模型监控', icon: '🧠' },
   { href: '/cost', label: '成本', icon: '💰' },
   { href: '/chat', label: '聊天', icon: '💬' },

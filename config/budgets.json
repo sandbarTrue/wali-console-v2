@@ -46,6 +46,16 @@
       "remaining": -10,
       "status": "exceeded",
       "updated_at": "2026-03-01T06:31:21.167Z"
+    },
+    "health-check-0301": {
+      "taskId": "health-check-0301",
+      "records": [],
+      "total": 0,
+      "budget": 50000,
+      "fallback_model": "deepseek-v3.2",
+      "remaining": 50000,
+      "status": "ok",
+      "updated_at": "2026-03-01T07:46:17.515Z"
     }
   }
 }

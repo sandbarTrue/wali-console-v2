@@ -183,3 +183,16 @@ export type BudgetSummary = {
   totalRemaining: number;
   modelBreakdown: Record<string, number>;
 };
+
+export type ServiceHealth = {
+  name: string;
+  status: 'up' | 'down' | 'slow';
+  latency_ms?: number;
+  error?: string;
+};
+
+export type HealthStatus = {
+  services: ServiceHealth[];
+  overall: 'healthy' | 'degraded' | 'down';
+  checked_at: string;
+};
