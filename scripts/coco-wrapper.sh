@@ -18,7 +18,7 @@ PROMPT_FILE=""
 PROJECT_DIR=""
 MODEL="gpt-5.2"
 TIMEOUT="15m"
-WEBHOOK_URL="${COCO_WEBHOOK:-}"
+WEBHOOK_URL="${COCO_WEBHOOK:-https://open.larkoffice.com/open-apis/bot/v2/hook/4c1aafca-75c6-413e-94f5-5e917348ba12}"
 LOG_DIR="/tmp"
 
 usage() {

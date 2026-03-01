@@ -1,0 +1,10 @@
+{
+  "url": "http://localhost:3800",
+  "timestamp": "2026-03-01T05:27:07Z",
+  "model": "gemini-3-pro",
+  "screenshot": "/tmp/pevn-1x1.png",
+  "pass": false,
+  "confidence": 0.0,
+  "findings": [],
+  "raw_response": ""
+}

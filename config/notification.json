@@ -1,0 +1,14 @@
+{
+  "webhook": {
+    "default": "https://open.larkoffice.com/open-apis/bot/v2/hook/4c1aafca-75c6-413e-94f5-5e917348ba12",
+    "group_name": "Kola管理后台",
+    "chat_id": "oc_65c02a2595b09ed2cc8efc4871363e4c"
+  },
+  "events_to_notify": [
+    "coco.completed",
+    "task.completed",
+    "verify.result",
+    "reflexion.exhausted",
+    "judge.completed"
+  ]
+}

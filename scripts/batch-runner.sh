@@ -1,8 +1,10 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # batch-runner.sh — 批量编排器，按依赖关系串行/并行执行 TODO 列表
 # 用法: bash scripts/batch-runner.sh --todos <todos.json> --project <dir> [--engine coco|claude-code] [--model-routing <config.json>] [--dry-run]
 
-set -e
+set -euo pipefail
+
+SCRIPTS_DIR="$(dirname "$(readlink -f "$0")")"
 
 # 默认配置
 DEFAULT_MODEL_ROUTING="$(dirname "$(readlink -f "$0")")/../config/agent-priority.json"
@@ -12,6 +14,9 @@ TIMESTAMP=$(date +%Y%m%d-%H%M%S)
 BATCH_DIR="/tmp/batch-$TIMESTAMP"
 PROGRESS_FILE="$BATCH_DIR/progress.json"
 TASK_DONE_FILE="/tmp/task-done-batch-$TIMESTAMP.json"
+
+WORKSPACE_MANAGER="$SCRIPTS_DIR/workspace-manager.sh"
+FILE_LOCK="$SCRIPTS_DIR/file-lock.sh"
 
 # 颜色输出
 RED='\033[0;31m'
@@ -33,7 +38,31 @@ log_warn() {
 }
 
 log_error() {
-    echo -e "${RED}[ERROR]${NC} $1"
+    echo -e "${RED}[ERROR]${NC} $1" >&2
+}
+
+die() {
+    log_error "$1"
+    exit 1
+}
+
+require_cmd() {
+    command -v "$1" >/dev/null 2>&1 || die "缺少依赖: $1"
+}
+
+sanitize_id() {
+    printf '%s' "$1" | tr -c 'A-Za-z0-9._-' '_'
+}
+
+emit_event() {
+    local type="$1"; shift
+    local task_id="$1"; shift
+    local data_json="$1"; shift || true
+
+    curl -sS -m 2 -X POST "http://127.0.0.1:3850/event" \
+        -H "Content-Type: application/json" \
+        -d "{\"type\":\"$type\",\"taskId\":\"$task_id\",\"data\":$data_json,\"timestamp\":$(date +%s%3N)}" \
+        >/dev/null 2>&1 || true
 }
 
 # 显示用法
@@ -63,6 +92,9 @@ EOF
 
 # 解析命令行参数
 parse_args() {
+    TODOS_FILE="${TODOS_FILE:-}"
+    PROJECT_DIR="${PROJECT_DIR:-}"
+    MODEL_ROUTING_FILE="${MODEL_ROUTING_FILE:-}"
     while [[ $# -gt 0 ]]; do
         case $1 in
             --todos)
@@ -90,33 +122,28 @@ parse_args() {
                 exit 0
                 ;;
             *)
-                log_error "未知参数: $1"
-                usage
-                exit 1
+                die "未知参数: $1"
                 ;;
         esac
     done
 
     # 验证必选参数
-    if [[ -z "$TODOS_FILE" ]]; then
-        log_error "缺少 --todos 参数"
-        usage
-        exit 1
-    fi
-    if [[ -z "$PROJECT_DIR" ]]; then
-        log_error "缺少 --project 参数"
-        usage
-        exit 1
-    fi
+    [[ -n "$TODOS_FILE" ]] || die "缺少 --todos 参数"
+    [[ -n "$PROJECT_DIR" ]] || die "缺少 --project 参数"
 
     # 验证文件存在
     if [[ ! -f "$TODOS_FILE" ]]; then
-        log_error "TODO 文件不存在: $TODOS_FILE"
-        exit 1
+        die "TODO 文件不存在: $TODOS_FILE"
     fi
     if [[ ! -d "$PROJECT_DIR" ]]; then
-        log_error "项目目录不存在: $PROJECT_DIR"
-        exit 1
+        die "项目目录不存在: $PROJECT_DIR"
+    fi
+
+    # 规范化为 git 仓库根目录（与 workspace-manager 保持一致）
+    if git -C "$PROJECT_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+        PROJECT_DIR=$(git -C "$PROJECT_DIR" rev-parse --show-toplevel)
+    else
+        die "项目目录不是 git 仓库: $PROJECT_DIR"
     fi
 
     # 设置默认模型路由文件
@@ -129,9 +156,110 @@ parse_args() {
 
     # 验证引擎
     if [[ "$ENGINE" != "coco" && "$ENGINE" != "claude-code" ]]; then
-        log_error "不支持的引擎: $ENGINE，只支持 coco 或 claude-code"
-        exit 1
+        die "不支持的引擎: $ENGINE，只支持 coco 或 claude-code"
     fi
+}
+
+get_worktree_dir() {
+    local id="$1"
+    local safe_id
+    safe_id=$(sanitize_id "$id")
+    echo "${PROJECT_DIR}-agent-${safe_id}"
+}
+
+normalize_lock_file_path() {
+    local f="$1"
+    if [[ "$f" == /* ]]; then
+        echo "$f"
+    else
+        echo "${PROJECT_DIR%/}/$f"
+    fi
+}
+
+prepare_todo_workspace_and_locks() {
+    local id="$1"
+    local todo="$2"
+
+    local safe_id
+    safe_id=$(sanitize_id "$id")
+
+    # 1) 创建独立 worktree
+    bash "$WORKSPACE_MANAGER" create --task-id "$safe_id" --base-dir "$PROJECT_DIR" >/dev/null
+    local wt_dir
+    wt_dir=$(get_worktree_dir "$id")
+    echo "$wt_dir" > "$BATCH_DIR/todo-$id.worktree"
+
+    # 2) 可选：为目标文件加锁（todos.json 可选字段 lock_files / locks）
+    local lock_files
+    lock_files=$(echo "$todo" | jq -r '.lock_files[]?, .locks[]?' 2>/dev/null || true)
+    if [[ -n "$lock_files" ]]; then
+        : > "$BATCH_DIR/todo-$id.locks"
+        while IFS= read -r lf; do
+            [[ -n "$lf" ]] || continue
+            local abs
+            abs=$(normalize_lock_file_path "$lf")
+            set +e
+            bash "$FILE_LOCK" acquire --file "$abs" --agent "$safe_id" >/dev/null 2>&1
+            local rc=$?
+            set -e
+            if [[ $rc -ne 0 ]]; then
+                log_warn "TODO $id 锁获取失败（稍后重试）: $abs"
+                # 失败时释放已获取的锁
+                release_todo_locks "$id" || true
+                return 2
+            fi
+            echo "$abs" >> "$BATCH_DIR/todo-$id.locks"
+        done <<< "$lock_files"
+    fi
+    return 0
+}
+
+release_todo_locks() {
+    local id="$1"
+    local safe_id
+    safe_id=$(sanitize_id "$id")
+
+    local lf_file="$BATCH_DIR/todo-$id.locks"
+    [[ -f "$lf_file" ]] || return 0
+
+    while IFS= read -r abs; do
+        [[ -n "$abs" ]] || continue
+        bash "$FILE_LOCK" release --file "$abs" --agent "$safe_id" >/dev/null 2>&1 || true
+    done < "$lf_file"
+    rm -f "$lf_file" || true
+}
+
+acquire_merge_lock() {
+    local id="$1"
+    local safe_id
+    safe_id=$(sanitize_id "$id")
+
+    local lock_target="${PROJECT_DIR%/}/.git/index"
+    local agent="merge-$safe_id"
+
+    local deadline=$(( $(date +%s) + 120 ))
+    while true; do
+        set +e
+        bash "$FILE_LOCK" acquire --file "$lock_target" --agent "$agent" --timeout 600 >/dev/null 2>&1
+        local rc=$?
+        set -e
+        if [[ $rc -eq 0 ]]; then
+            return 0
+        fi
+        if [[ $(date +%s) -ge $deadline ]]; then
+            return 1
+        fi
+        sleep 2
+    done
+}
+
+release_merge_lock() {
+    local id="$1"
+    local safe_id
+    safe_id=$(sanitize_id "$id")
+    local lock_target="${PROJECT_DIR%/}/.git/index"
+    local agent="merge-$safe_id"
+    bash "$FILE_LOCK" release --file "$lock_target" --agent "$agent" >/dev/null 2>&1 || true
 }
 
 # 加载模型路由配置
@@ -204,7 +332,7 @@ analyze_dependencies() {
         
         # 构建反向依赖
         for dep in $deps; do
-            REVERSE_DEPS["$dep"]="${REVERSE_DEPS[$dep]} $id"
+            REVERSE_DEPS["$dep"]="${REVERSE_DEPS[$dep]:-} $id"
         done
         
         log_info "  TODO $id: $task ($task_type)"
@@ -226,7 +354,7 @@ detect_cycles() {
     declare -A recursion_stack
     
     for id in "${TODO_IDS[@]}"; do
-        if [[ -z "${visited[$id]}" ]]; then
+        if [[ -z "${visited[$id]:-}" ]]; then
             if dfs_cycle "$id"; then
                 log_error "发现循环依赖"
                 exit 1
@@ -243,11 +371,11 @@ dfs_cycle() {
     recursion_stack["$node"]=1
     
     for dep in ${DEPENDENCIES["$node"]}; do
-        if [[ -z "${visited[$dep]}" ]]; then
+        if [[ -z "${visited[$dep]:-}" ]]; then
             if dfs_cycle "$dep"; then
                 return 0
             fi
-        elif [[ -n "${recursion_stack[$dep]}" ]]; then
+        elif [[ -n "${recursion_stack[$dep]:-}" ]]; then
             return 0
         fi
     done
@@ -290,7 +418,7 @@ topological_sort() {
         EXECUTION_ORDER+=("$current")
         
         # 更新后继节点的入度
-        for successor in ${REVERSE_DEPS["$current"]}; do
+        for successor in ${REVERSE_DEPS["$current"]:-}; do
             in_degree["$successor"]=$((in_degree["$successor"] - 1))
             if [[ ${in_degree["$successor"]} -eq 0 ]]; then
                 queue+=("$successor")
@@ -311,6 +439,13 @@ topological_sort() {
 # 准备执行环境
 prepare_environment() {
     log_info "准备执行环境..."
+
+    require_cmd jq
+    require_cmd screen
+    require_cmd timeout
+    require_cmd curl
+    [[ -f "$WORKSPACE_MANAGER" ]] || die "缺少脚本: $WORKSPACE_MANAGER"
+    [[ -f "$FILE_LOCK" ]] || die "缺少脚本: $FILE_LOCK"
     
     # 创建批次目录
     mkdir -p "$BATCH_DIR"
@@ -405,6 +540,11 @@ execute_todo() {
     log_info "执行 TODO $id: $task"
     log_info "  模型: $model"
     
+    # worktree 路径
+    local wt_dir
+    wt_dir=$(cat "$BATCH_DIR/todo-$id.worktree" 2>/dev/null || true)
+    [[ -n "$wt_dir" ]] || die "未找到 worktree 路径（可能未 create）: TODO $id"
+
     # 准备日志文件
     local log_file="$BATCH_DIR/todo-$id.log"
     local done_file="$BATCH_DIR/todo-$id.done"
@@ -423,7 +563,7 @@ execute_todo() {
     fi
     
     # 完整的屏幕会话命令
-    local screen_cmd="cd \"$PROJECT_DIR\" && $cmd > \"$log_file\" 2>&1; echo \$? > \"$done_file\""
+    local screen_cmd="cd \"$wt_dir\" && $cmd > \"$log_file\" 2>&1; echo \$? > \"$done_file\""
     local session_name="batch-$TIMESTAMP-$id"
     
     log_info "  启动 screen 会话: $session_name"
@@ -441,7 +581,7 @@ execute_todo() {
     log_success "TODO $id 已启动"
 }
 
-# 等待 TODO 完成
+# 等待 TODO 完成（含 merge 回 main + 清理 worktree + 解锁）
 wait_for_todo() {
     local id="$1"
     local done_file="$BATCH_DIR/todo-$id.done"
@@ -471,20 +611,56 @@ wait_for_todo() {
     # 读取退出码
     local exit_code=$(cat "$done_file" 2>/dev/null || echo "1")
     
-    # 更新进度
-    update_progress "$id" "$exit_code"
-    
+    local final_status="failed"
+
     if [[ "$exit_code" == "0" ]]; then
-        log_success "TODO $id 完成 (成功)"
+        # 合并回 main（需要串行化）
+        if acquire_merge_lock "$id"; then
+            set +e
+            bash "$WORKSPACE_MANAGER" merge --task-id "$(sanitize_id "$id")" --base-dir "$PROJECT_DIR" >/dev/null 2>&1
+            local mrc=$?
+            set -e
+
+            if [[ $mrc -eq 0 ]]; then
+                final_status="completed"
+                # merge 成功后清理 worktree/分支
+                bash "$WORKSPACE_MANAGER" cleanup --task-id "$(sanitize_id "$id")" --base-dir "$PROJECT_DIR" >/dev/null 2>&1 || true
+            elif [[ $mrc -eq 2 ]]; then
+                final_status="conflict"
+                bash "$SCRIPTS_DIR/notify.sh" --dm "⚠️ TODO $id 合并冲突：已标记为 CONFLICT，请人工处理。" >/dev/null 2>&1 || true
+            else
+                final_status="failed"
+            fi
+            release_merge_lock "$id"
+        else
+            log_warn "TODO $id 获取 merge 锁超时，标记为 FAILED"
+            final_status="failed"
+        fi
     else
-        log_warn "TODO $id 完成 (失败，退出码: $exit_code)"
+        final_status="failed"
     fi
+
+    # 解锁（无论成功/失败/冲突）
+    release_todo_locks "$id" || true
+
+    # 更新进度
+    update_progress "$id" "$final_status" "$exit_code"
+
+    case "$final_status" in
+        completed)
+            log_success "TODO $id 完成并已合并 (成功)" ;;
+        conflict)
+            log_warn "TODO $id 合并冲突 (CONFLICT)" ;;
+        *)
+            log_warn "TODO $id 完成 (失败，退出码: $exit_code)" ;;
+    esac
 }
 
 # 更新进度文件
 update_progress() {
     local id="$1"
-    local exit_code="$2"
+    local status="$2"
+    local exit_code="$3"
     
     # 读取当前进度
     local progress=$(cat "$PROGRESS_FILE")
@@ -492,9 +668,10 @@ update_progress() {
     # 使用 jq 更新
     local new_progress=$(echo "$progress" | jq \
         --arg id "$id" \
+        --arg status "$status" \
         --argjson exit_code "$exit_code" \
-        '.todos[$id] = {"status": "completed", "exit_code": $exit_code} |
-         .completed = (.todos | map(select(.status == "completed")) | length) |
+        '.todos[$id] = {"status": $status, "exit_code": $exit_code} |
+         .completed = (.todos | map(select(.status == "completed" or .status == "failed" or .status == "conflict")) | length) |
          .running = (.todos | map(select(.status == "running")) | length) |
          .pending = .total - .completed - .running')
     
@@ -525,6 +702,15 @@ start_pending_todos() {
         local current_status=$(jq -r ".todos[\"$id\"].status // \"pending\"" "$PROGRESS_FILE" 2>/dev/null || echo "pending")
         
         if [[ "$current_status" == "pending" && "$deps_completed" == true ]]; then
+            # 先准备 worktree + 锁，失败则保持 pending 并等待下轮重试
+            set +e
+            prepare_todo_workspace_and_locks "$id" "$todo"
+            local prc=$?
+            set -e
+            if [[ $prc -ne 0 ]]; then
+                continue
+            fi
+
             # 标记为运行中
             local progress=$(cat "$PROGRESS_FILE")
             local new_progress=$(echo "$progress" | jq \
@@ -533,7 +719,7 @@ start_pending_todos() {
                  .running = (.todos | map(select(.status == "running")) | length) |
                  .pending = .total - .completed - .running')
             echo "$new_progress" > "$PROGRESS_FILE"
-            
+
             # 执行 TODO
             execute_todo "$id"
         fi
@@ -588,8 +774,8 @@ EOF
     
     log_success "完成文件已创建: $TASK_DONE_FILE"
     
-    # 尝试发送事件到 Event Bus
-    if curl -s http://localhost:3850/health > /dev/null 2>&1; then
+    # 尝试发送事件到 Event Bus（event-daemon.js 提供 /status）
+    if curl -s http://127.0.0.1:3850/status > /dev/null 2>&1; then
         log_info "发送事件到 Event Bus..."
         curl -s -X POST http://localhost:3850/event \
             -H "Content-Type: application/json" \
@@ -597,8 +783,9 @@ EOF
                 \"type\": \"task.completed\",
                 \"batch_id\": \"$TIMESTAMP\",
                 \"total\": ${#TODO_IDS[@]},
-                \"successful\": $(jq '[.todos[] | select(.exit_code == 0)] | length' "$PROGRESS_FILE"),
-                \"failed\": $(jq '[.todos[] | select(.exit_code != 0)] | length' "$PROGRESS_FILE")
+                \"successful\": $(jq '[.todos[] | select(.status == "completed")] | length' "$PROGRESS_FILE"),
+                \"failed\": $(jq '[.todos[] | select(.status == "failed")] | length' "$PROGRESS_FILE"),
+                \"conflict\": $(jq '[.todos[] | select(.status == "conflict")] | length' "$PROGRESS_FILE")
             }" || log_warn "无法发送事件到 Event Bus"
     else
         log_warn "Event Bus 不可用，跳过事件发送"

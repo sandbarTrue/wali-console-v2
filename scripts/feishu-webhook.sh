@@ -6,7 +6,7 @@
 export PATH=/root/.nvm/versions/node/v24.10.0/bin:$PATH
 
 CEO_OPEN_ID="ou_527bdc608e85214fb4849d3d2613bb55"
-PAINRADAR_WEBHOOK="https://open.feishu.cn/open-apis/bot/v2/hook/4934d2fa-4bd8-4002-b122-89b5af7e9ba6"
+PAINRADAR_WEBHOOK="https://open.larkoffice.com/open-apis/bot/v2/hook/4c1aafca-75c6-413e-94f5-5e917348ba12"
 
 USE_WEBHOOK=false
 MSG=""

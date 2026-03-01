@@ -40,7 +40,7 @@ const DEADLETTER_LOG = '/tmp/event-daemon-deadletter.jsonl';
 // Event Bus 持久化（运行时生成；JSON Lines）
 const BUS_EVENT_LOG = path.join(__dirname, 'events.log');
 const SCRIPTS_DIR = path.join(__dirname, '../scripts');
-const BACKEND_WEBHOOK = 'https://open.feishu.cn/open-apis/bot/v2/hook/2a1cf352-50ab-49a4-a650-512d815096cf';
+const BACKEND_WEBHOOK = 'https://open.larkoffice.com/open-apis/bot/v2/hook/4c1aafca-75c6-413e-94f5-5e917348ba12';
 
 // ========== Event Bus 标准事件类型 ==========
 const EVENT_TYPES = {
