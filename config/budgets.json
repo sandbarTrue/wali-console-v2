@@ -1,9 +1,51 @@
 {
   "defaults": {
-    "feature": { "budget": 100000, "fallback_model": "deepseek-v3.2" },
-    "bugfix": { "budget": 30000, "fallback_model": "deepseek-v3.2" },
-    "test": { "budget": 20000, "fallback_model": "kimi-k2.5" },
-    "refactor": { "budget": 50000, "fallback_model": "deepseek-v3.2" }
+    "feature": {
+      "budget": 100000,
+      "fallback_model": "deepseek-v3.2"
+    },
+    "bugfix": {
+      "budget": 30000,
+      "fallback_model": "deepseek-v3.2"
+    },
+    "test": {
+      "budget": 20000,
+      "fallback_model": "kimi-k2.5"
+    },
+    "refactor": {
+      "budget": 50000,
+      "fallback_model": "deepseek-v3.2"
+    }
   },
-  "tasks": {}
+  "tasks": {
+    "demo-budget-1": {
+      "taskId": "demo-budget-1",
+      "records": [
+        {
+          "timestamp": "2026-03-01T06:31:20.734Z",
+          "model": "gpt-5.2",
+          "tokens": 50,
+          "step": "reflexion-round-1"
+        },
+        {
+          "timestamp": "2026-03-01T06:31:20.954Z",
+          "model": "gpt-5.2",
+          "tokens": 40,
+          "step": "reflexion-round-2"
+        },
+        {
+          "timestamp": "2026-03-01T06:31:21.166Z",
+          "model": "deepseek-v3.2",
+          "tokens": 20,
+          "step": "reflexion-round-3"
+        }
+      ],
+      "total": 110,
+      "budget": 100,
+      "fallback_model": "kimi-k2.5",
+      "remaining": -10,
+      "status": "exceeded",
+      "updated_at": "2026-03-01T06:31:21.167Z"
+    }
+  }
 }

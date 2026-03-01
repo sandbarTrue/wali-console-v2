@@ -1315,12 +1315,7 @@ async function handleEvent(event) {
       cardFields.push('⚠️ **Conductor：** 未检测到使用');
     }
     sendWebhookCard('✅ 任务完成: ' + displayName, 'green', cardFields);
-    // 4. 唤醒 CEO main session（立即触发验收 + 下一任务）
-    actions.push(execScript('wake-ceo.sh', [
-      event.task_id || event.session || 'unknown',
-      'completed',
-      displayName + ' (' + event.source + ')'
-    ]));
+    // 4. 唤醒 CEO — 已废弃，通知统一走 sendWebhookCard
     // 记录 Opus 执行开始（用于验收）
     var opusExecId = (event.task_id || event.session || 'unknown') + '-verify-' + Date.now();
     startOpusExecution(event.task_id || event.session || 'unknown', opusExecId);
@@ -1362,12 +1357,7 @@ async function handleEvent(event) {
     if (errorStr && errorStr !== 'unknown') failFields.push('**错误信息：**\n' + errorStr);
     sendWebhookCard('❌ 任务失败: ' + displayName, 'red', failFields);
     actions.push(execScript('refresh-stats.sh'));
-    // 唤醒 CEO 处理失败
-    actions.push(execScript('wake-ceo.sh', [
-      event.task_id || event.session || 'unknown',
-      'failed',
-      '❌ ' + displayName + ' 失败: ' + errorStr
-    ]));
+    // 唤醒 CEO — 已废弃，通知统一走 sendWebhookCard
     // 记录 Opus 执行开始（用于处理失败）
     var opusExecId = (event.task_id || event.session || 'unknown') + '-handle-fail-' + Date.now();
     startOpusExecution(event.task_id || event.session || 'unknown', opusExecId);
@@ -1375,16 +1365,12 @@ async function handleEvent(event) {
 
   if (event.type === 'analysis_done') {
     actions.push(execScript('refresh-stats.sh'));
-    // PainRadar 已发飞书 webhook，但仍需唤醒 CEO 验收
-    actions.push(execScript('wake-ceo.sh', [
-      'painradar-analysis',
-      'completed',
-      'PainRadar 分析完成: ' + (event.payload && event.payload.count || '?') + ' 个商机 (crawl_id=' + (event.payload && event.payload.crawlId || '?') + ')'
-    ]));
+    // 唤醒 CEO — 已废弃，通知统一走 sendWebhookCard
   }
 
   if (event.type === 'screen_exit') {
-    actions.push(execScript('notify.sh', ['--dm', '⚠️ Screen 异常退出: ' + event.session]));
+    // notify.sh 已废弃，Screen 异常用 sendWebhookCard
+    sendWebhookCard('⚠️ Screen 异常退出: ' + event.session, 'orange', ['**Session：** ' + event.session]);
   }
 
   // 并行执行所有动作

@@ -1283,19 +1283,9 @@ function handleVerifyResult(taskId, status, verifyResult) {
 
 // 通知 CEO
 function notifyCEO(taskId, status, verifyResult) {
-  const notifyShPath = path.join(WORKSPACE_PATH, 'scripts/notify.sh');
-
-  // 尝试调用通知脚本
-  try {
-    if (fs.existsSync(notifyShPath)) {
-      execFileSync('bash', [notifyShPath, taskId, status, JSON.stringify(verifyResult)]);
-      log('CEO notified for task', taskId, 'status:', status);
-    } else {
-      log('notify.sh not found, skipping CEO notification');
-    }
-  } catch (e) {
-    log('Failed to notify CEO:', e.message);
-  }
+  // 通知已统一走 event-daemon sendWebhookCard（IM API → 来源群）
+  // 不再调用 notify.sh（会发到错误的群/私信）
+  log('[notifyCEO] skipped (unified via event-daemon):', taskId, status);
 }
 
 // ========================================

@@ -1,4 +1,5 @@
 #!/bin/bash
+# ⚠️ DEPRECATED: 通知已统一走 event-daemon IM API，此脚本不再使用
 # 飞书通知脚本（私信模式）
 # 用法: feishu-webhook.sh "消息内容"
 # 默认发私信给搞钱大王，加 --webhook 走 PainRadar 群 webhook
