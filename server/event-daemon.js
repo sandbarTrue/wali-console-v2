@@ -21,6 +21,36 @@ const path = require('path');
 const { execFile, execSync } = require('child_process');
 const WebSocket = require('ws');
 
+/**
+ * 读取布尔类型环境变量。
+ * @param {string} name 环境变量名
+ * @param {boolean} defaultValue 默认值
+ * @returns {boolean}
+ */
+function parseBoolEnv(name, defaultValue) {
+  const v = process.env[name];
+  if (v == null) return defaultValue;
+  return !['0', 'false', 'no', 'off'].includes(String(v).trim().toLowerCase());
+}
+
+/**
+ * 读取整数类型环境变量。
+ * @param {string} name 环境变量名
+ * @param {number} defaultValue 默认值
+ * @param {number} min 最小值（包含）
+ * @param {number} max 最大值（包含）
+ * @returns {number}
+ */
+function parseIntEnv(name, defaultValue, min, max) {
+  const v = process.env[name];
+  if (v == null) return defaultValue;
+  const n = Number.parseInt(String(v).trim(), 10);
+  if (!Number.isFinite(n)) return defaultValue;
+  if (min != null && n < min) return min;
+  if (max != null && n > max) return max;
+  return n;
+}
+
 // 引入调度器
 let scheduler = null;
 try {
@@ -41,6 +71,43 @@ const DEADLETTER_LOG = '/tmp/event-daemon-deadletter.jsonl';
 const BUS_EVENT_LOG = path.join(__dirname, 'events.log');
 const SCRIPTS_DIR = path.join(__dirname, '../scripts');
 const BACKEND_WEBHOOK = 'https://open.larkoffice.com/open-apis/bot/v2/hook/4c1aafca-75c6-413e-94f5-5e917348ba12';
+
+// ========== Agent 通信（Event Bus 升级） ==========
+/**
+ * Agent 间通信事件类型（新增，additive）。
+ * @type {{
+ *  AGENT_REGISTERED: string,
+ *  AGENT_OFFLINE: string,
+ *  AGENT_MESSAGE: string,
+ *  DEPENDENCY_READY: string,
+ *  CONFLICT_DETECTED: string,
+ * }}
+ */
+const AGENT_EVENT_TYPES = {
+  AGENT_REGISTERED: 'agent.registered',
+  AGENT_OFFLINE: 'agent.offline',
+  AGENT_MESSAGE: 'agent.message',
+  DEPENDENCY_READY: 'dependency.ready',
+  CONFLICT_DETECTED: 'conflict.detected',
+};
+
+/** @type {{DEP_DONE: string, CONFLICT: string, HANDOFF: string}} */
+const AGENT_MESSAGE_TYPES = {
+  DEP_DONE: 'dependency_done',
+  CONFLICT: 'conflict',
+  HANDOFF: 'handoff',
+};
+
+/** @type {{RUNNING: string, IDLE: string, WAITING: string}} */
+const AGENT_HEARTBEAT_STATUS = {
+  RUNNING: 'running',
+  IDLE: 'idle',
+  WAITING: 'waiting',
+};
+
+const AGENT_HEARTBEAT_TIMEOUT_MS = parseIntEnv('AGENT_HEARTBEAT_TIMEOUT_MS', 5 * 60 * 1000, 10 * 1000, 60 * 60 * 1000);
+const AGENT_MESSAGE_MAX_PER_AGENT = parseIntEnv('AGENT_MESSAGE_MAX_PER_AGENT', 200, 10, 5000);
+const AGENT_MESSAGE_TTL_MS = parseIntEnv('AGENT_MESSAGE_TTL_MS', 60 * 60 * 1000, 60 * 1000, 24 * 60 * 60 * 1000);
 
 // ========== Event Bus 标准事件类型 ==========
 const EVENT_TYPES = {
@@ -226,11 +293,275 @@ const state = {
   lastEventTime: null,
   events: [],  // 最近 50 个事件
   opusExecutions: new Map(), // Opus 执行追踪: exec_id -> { task_id, start_time }
+  // Agent 注册表: agentId -> { agentId, taskId, pid?, status, registeredAt, lastHeartbeatAt, offlineAt? }
+  agents: new Map(),
+  // Agent 消息队列: agentId -> Array<{ id, from, to, type, data, timestamp }>
+  agentMessages: new Map(),
+  // 若消息按 taskId 发送但当前无对应 agent 注册，则暂存: taskId -> Array<message>
+  pendingMessagesByTaskId: new Map(),
+  // batch 依赖图缓存: batchDir -> { loadedAt, depsByTodo: Map<string,string[]>, reverseByTodo: Map<string,string[]> }
+  batchDepGraphCache: new Map(),
 };
 
 // WebSocket 客户端列表（广播用）
 var wss = null;
 var wsClients = new Set();
+// Agent WS 连接索引（用于点对点消息推送）
+var wsAgentIdBySocket = new Map();
+var wsSocketsByAgentId = new Map();
+
+/**
+ * 从 http 请求读取 JSON body。
+ * @param {import('http').IncomingMessage} req
+ * @returns {Promise<any>}
+ */
+function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    let body = '';
+    req.on('data', function(chunk) {
+      body += chunk;
+      // 防止异常大 body
+      if (body.length > 2 * 1024 * 1024) {
+        reject(new Error('Body too large'));
+      }
+    });
+    req.on('end', function() {
+      try {
+        resolve(body ? JSON.parse(body) : {});
+      } catch (e) {
+        reject(new Error('Invalid JSON body'));
+      }
+    });
+    req.on('error', function(e) {
+      reject(e);
+    });
+  });
+}
+
+/**
+ * @param {unknown} v
+ * @returns {Record<string, any>}
+ */
+function asObject(v) {
+  return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+}
+
+/**
+ * @param {unknown} v
+ * @returns {string}
+ */
+function asNonEmptyString(v) {
+  return typeof v === 'string' && v.trim() ? v.trim() : '';
+}
+
+/**
+ * @param {string} agentId
+ * @returns {Array<{ id: string, from: string, to: string, type: string, data: any, timestamp: number }>}
+ */
+function getAgentQueue(agentId) {
+  const q = state.agentMessages.get(agentId);
+  if (q) return q;
+  const next = [];
+  state.agentMessages.set(agentId, next);
+  return next;
+}
+
+/**
+ * 清理过期消息，避免无限增长。
+ */
+function pruneAgentMessageQueues() {
+  const now = Date.now();
+  state.agentMessages.forEach(function(q, agentId) {
+    if (!Array.isArray(q) || q.length === 0) return;
+    const kept = q.filter(function(m) {
+      return m && typeof m.timestamp === 'number' && (now - m.timestamp) <= AGENT_MESSAGE_TTL_MS;
+    });
+    if (kept.length > AGENT_MESSAGE_MAX_PER_AGENT) {
+      state.agentMessages.set(agentId, kept.slice(-AGENT_MESSAGE_MAX_PER_AGENT));
+    } else {
+      state.agentMessages.set(agentId, kept);
+    }
+  });
+}
+
+/**
+ * 解析 ws 客户端消息，用于 agent 订阅。
+ * @param {unknown} raw
+ * @returns {{ type: string, agentId?: string } | null}
+ */
+function parseWsClientMessage(raw) {
+  try {
+    const obj = JSON.parse(String(raw || ''));
+    const type = asNonEmptyString(obj && obj.type);
+    const agentId = asNonEmptyString(obj && (obj.agentId || obj.agent_id));
+    if (!type) return null;
+    return { type: type, agentId: agentId || undefined };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 将某个 WS 连接绑定到 agentId（用于点对点消息推送）。
+ * @param {WebSocket} ws
+ * @param {string} agentId
+ */
+function bindWsToAgent(ws, agentId) {
+  if (!agentId) return;
+  // 清理旧绑定
+  const prev = wsAgentIdBySocket.get(ws);
+  if (prev && prev !== agentId) {
+    const s = wsSocketsByAgentId.get(prev);
+    if (s) {
+      s.delete(ws);
+      if (s.size === 0) wsSocketsByAgentId.delete(prev);
+    }
+  }
+
+  wsAgentIdBySocket.set(ws, agentId);
+  let set = wsSocketsByAgentId.get(agentId);
+  if (!set) {
+    set = new Set();
+    wsSocketsByAgentId.set(agentId, set);
+  }
+  set.add(ws);
+}
+
+/**
+ * 推送某个 agent 队列中的消息到其 WS（若存在连接）。
+ * @param {string} agentId
+ */
+function tryPushAgentQueueToWs(agentId) {
+  const set = wsSocketsByAgentId.get(agentId);
+  if (!set || set.size === 0) return;
+
+  const q = getAgentQueue(agentId);
+  if (!q.length) return;
+
+  // 不从队列中移除，避免 ws 断线丢消息；Agent 可通过 GET /agent/messages 拉取并确认
+  const payload = safeJson({ type: 'agent.messages', agentId: agentId, messages: q.slice(-50), timestamp: Date.now() });
+  set.forEach(function(ws) {
+    try {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(payload);
+      }
+    } catch {
+      // ignore
+    }
+  });
+}
+
+/**
+ * 根据 taskId 找到对应已注册的 agentId 列表。
+ * @param {string} taskId
+ * @returns {string[]}
+ */
+function findAgentsByTaskId(taskId) {
+  if (!taskId) return [];
+  const res = [];
+  state.agents.forEach(function(a) {
+    if (a && a.taskId === taskId) res.push(a.agentId);
+  });
+  return res;
+}
+
+/**
+ * 投递消息（入队 + 触发 ws 推送 + 广播 bus 事件）。
+ * @param {{from: string, to: string, type: string, data: any}} input
+ * @returns {{ id: string, from: string, to: string, type: string, data: any, timestamp: number }}
+ */
+function enqueueAgentMessage(input) {
+  const now = Date.now();
+  const id = 'msg_' + now + '_' + Math.random().toString(16).slice(2);
+  const msg = {
+    id: id,
+    from: String(input.from || ''),
+    to: String(input.to || ''),
+    type: String(input.type || ''),
+    data: input.data != null ? input.data : {},
+    timestamp: now,
+  };
+
+  const q = getAgentQueue(msg.to);
+  q.push(msg);
+  if (q.length > AGENT_MESSAGE_MAX_PER_AGENT) {
+    q.splice(0, q.length - AGENT_MESSAGE_MAX_PER_AGENT);
+  }
+
+  // 广播一条总线事件（不影响现有广播，新增 additive）
+  try {
+    handleBusEvent({
+      type: AGENT_EVENT_TYPES.AGENT_MESSAGE,
+      taskId: msg.to,
+      data: { messageId: msg.id, from: msg.from, to: msg.to, type: msg.type, data: msg.data },
+      timestamp: now,
+    });
+  } catch {
+    // ignore
+  }
+
+  // 尝试 ws 推送（不 ack）
+  tryPushAgentQueueToWs(msg.to);
+  return msg;
+}
+
+/**
+ * 将消息暂存到 taskId，等待对应 agent 注册后再投递。
+ * @param {string} taskId
+ * @param {{from: string, to: string, type: string, data: any}} input
+ */
+function stashMessageByTaskId(taskId, input) {
+  if (!taskId) return;
+  const list = state.pendingMessagesByTaskId.get(taskId) || [];
+  list.push({ from: input.from, to: input.to, type: input.type, data: input.data, timestamp: Date.now() });
+  // 控制规模
+  if (list.length > AGENT_MESSAGE_MAX_PER_AGENT) {
+    list.splice(0, list.length - AGENT_MESSAGE_MAX_PER_AGENT);
+  }
+  state.pendingMessagesByTaskId.set(taskId, list);
+}
+
+/**
+ * 领取并清空某 agent 的消息队列。
+ * @param {string} agentId
+ * @returns {Array<{ id: string, from: string, to: string, type: string, data: any, timestamp: number }>}
+ */
+function drainAgentMessages(agentId) {
+  pruneAgentMessageQueues();
+  const q = getAgentQueue(agentId);
+  const out = q.slice();
+  q.length = 0;
+  return out;
+}
+
+/**
+ * 标记超时 agent 为 offline，并广播事件。
+ */
+function markOfflineAgents() {
+  const now = Date.now();
+  state.agents.forEach(function(a) {
+    if (!a || !a.agentId) return;
+    const last = typeof a.lastHeartbeatAt === 'number' ? a.lastHeartbeatAt : 0;
+    const isOffline = (now - last) > AGENT_HEARTBEAT_TIMEOUT_MS;
+    if (isOffline && !a.offlineAt) {
+      a.offlineAt = now;
+      try {
+        handleBusEvent({
+          type: AGENT_EVENT_TYPES.AGENT_OFFLINE,
+          taskId: a.taskId,
+          data: { agentId: a.agentId, taskId: a.taskId, lastHeartbeatAt: a.lastHeartbeatAt },
+          timestamp: now,
+        });
+      } catch {
+        // ignore
+      }
+    }
+    if (!isOffline && a.offlineAt) {
+      // 恢复在线：清空 offlineAt（不新增事件类型，保持 additive）
+      a.offlineAt = null;
+    }
+  });
+}
 
 function safeJson(obj) {
   try { return JSON.stringify(obj); } catch (e) { return JSON.stringify({ type: 'error', error: 'json_stringify_failed' }); }
@@ -259,8 +590,30 @@ function startWebSocketServer() {
     wsClients.add(ws);
     // 客户端连接后自动订阅所有事件（默认广播所有事件）
     ws.send(safeJson({ type: 'system.connected', timestamp: Date.now(), data: { subscribed: 'all' } }));
-    ws.on('close', function() { wsClients.delete(ws); });
-    ws.on('error', function() { wsClients.delete(ws); });
+    ws.on('message', function(raw) {
+      // additive：允许 agent 通过 ws 声明身份，用于点对点消息推送
+      const msg = parseWsClientMessage(raw);
+      if (!msg) return;
+      if ((msg.type === 'agent.subscribe' || msg.type === 'agent.register') && msg.agentId) {
+        bindWsToAgent(ws, msg.agentId);
+        // 立刻推一波未 ack 消息（不清队列）
+        tryPushAgentQueueToWs(msg.agentId);
+      }
+    });
+    function cleanupWs() {
+      wsClients.delete(ws);
+      const agentId = wsAgentIdBySocket.get(ws);
+      if (agentId) {
+        wsAgentIdBySocket.delete(ws);
+        const set = wsSocketsByAgentId.get(agentId);
+        if (set) {
+          set.delete(ws);
+          if (set.size === 0) wsSocketsByAgentId.delete(agentId);
+        }
+      }
+    }
+    ws.on('close', cleanupWs);
+    ws.on('error', cleanupWs);
   });
   wss.on('listening', function() {
     console.log('[ws] WebSocket Server listening on port ' + WS_PORT);
@@ -409,7 +762,183 @@ async function handleBusEvent(busEvent) {
   state.events.unshift(busEvent);
   if (state.events.length > 50) state.events.pop();
 
+  // 4) Agent 通信相关后处理（additive，确保不影响原流程）
+  try {
+    await postProcessAgentBusEvent(busEvent);
+  } catch (e) {
+    console.error('[agent] postProcess error:', e && e.message ? e.message : e);
+  }
+
   return { notified: notified };
+}
+
+/**
+ * Agent 通信：处理与 agent 注册/依赖通知/冲突通知相关的 bus 事件。
+ * @param {{type: string, taskId?: string, data?: any, timestamp: number}} busEvent
+ */
+async function postProcessAgentBusEvent(busEvent) {
+  if (!busEvent || typeof busEvent !== 'object') return;
+  const type = String(busEvent.type || '');
+  if (!type) return;
+
+  // batch-runner 单步完成：触发依赖通知
+  if (type === EVENT_TYPES.STEP_COMPLETED || type === 'step.completed') {
+    const d = asObject(busEvent.data);
+    const status = asNonEmptyString(d.status) || '';
+    if (status !== 'completed') return;
+
+    const todoId = asNonEmptyString(d.todoId) || asNonEmptyString(busEvent.taskId);
+    const batchDir = asNonEmptyString(d.batchDir);
+    if (!todoId || !batchDir) return;
+    await notifyTodoDependents(todoId, batchDir);
+    return;
+  }
+
+  // file-lock 冲突事件：触发冲突消息
+  if (type === AGENT_EVENT_TYPES.CONFLICT_DETECTED) {
+    const d = asObject(busEvent.data);
+    const requester = asNonEmptyString(d.requester) || asNonEmptyString(busEvent.taskId);
+    const holder = asNonEmptyString(d.holder);
+    const file = asNonEmptyString(d.file);
+    if (!requester || !holder || !file) return;
+    notifyLockConflict(requester, holder, file, d);
+    return;
+  }
+}
+
+/**
+ * 从 batchDir 加载依赖图（读取 batchDir/todos.json）。
+ * @param {string} batchDir
+ * @returns {{depsByTodo: Map<string,string[]>, reverseByTodo: Map<string,string[]>} | null}
+ */
+function loadBatchDepGraph(batchDir) {
+  if (!batchDir) return null;
+  const cached = state.batchDepGraphCache.get(batchDir);
+  if (cached && cached.loadedAt && (Date.now() - cached.loadedAt) < 60 * 1000) {
+    return cached;
+  }
+
+  const todosPath = path.join(batchDir, 'todos.json');
+  if (!fs.existsSync(todosPath)) return null;
+
+  try {
+    const raw = fs.readFileSync(todosPath, 'utf-8');
+    const parsed = JSON.parse(raw || '{}');
+    const todos = Array.isArray(parsed.todos) ? parsed.todos : [];
+
+    const depsByTodo = new Map();
+    const reverseByTodo = new Map();
+
+    todos.forEach(function(t) {
+      const id = asNonEmptyString(t && t.id);
+      if (!id) return;
+      const deps = Array.isArray(t.deps) ? t.deps : Array.isArray(t.dependsOn) ? t.dependsOn : [];
+      const depIds = deps.filter(function(x) { return typeof x === 'string' && x.trim(); }).map(function(x) { return x.trim(); });
+      depsByTodo.set(id, depIds);
+      depIds.forEach(function(dep) {
+        const r = reverseByTodo.get(dep) || [];
+        r.push(id);
+        reverseByTodo.set(dep, r);
+      });
+    });
+
+    const graph = { loadedAt: Date.now(), depsByTodo: depsByTodo, reverseByTodo: reverseByTodo };
+    state.batchDepGraphCache.set(batchDir, graph);
+    return graph;
+  } catch (e) {
+    console.error('[agent] Failed to load batch deps:', batchDir, e.message);
+    return null;
+  }
+}
+
+/**
+ * 读取 batchDir/progress.json 获取 todo 状态。
+ * @param {string} batchDir
+ * @returns {Record<string, {status?: string, exit_code?: number}>}
+ */
+function readBatchProgress(batchDir) {
+  const p = path.join(batchDir, 'progress.json');
+  if (!fs.existsSync(p)) return {};
+  try {
+    const raw = fs.readFileSync(p, 'utf-8');
+    const parsed = JSON.parse(raw || '{}');
+    const todos = asObject(parsed.todos);
+    return todos;
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * 当某个 todo 完成时，通知其所有依赖它的 todo 对应 agent。
+ * - 总是发送 dependency_done 给所有直接 dependents
+ * - 若某 dependent 的全部依赖已满足，则额外广播 dependency.ready
+ * @param {string} completedTodoId
+ * @param {string} batchDir
+ */
+async function notifyTodoDependents(completedTodoId, batchDir) {
+  const graph = loadBatchDepGraph(batchDir);
+  if (!graph) return;
+
+  const dependents = graph.reverseByTodo.get(completedTodoId) || [];
+  if (!dependents.length) return;
+
+  const progressTodos = readBatchProgress(batchDir);
+  dependents.forEach(function(depTodoId) {
+    const agentIds = findAgentsByTaskId(depTodoId);
+    const msgData = {
+      dependencyId: completedTodoId,
+      todoId: depTodoId,
+      batchDir: batchDir,
+      batchId: path.basename(batchDir),
+    };
+
+    // 是否 ready（全部依赖 completed）
+    const deps = graph.depsByTodo.get(depTodoId) || [];
+    const remaining = deps.filter(function(d) {
+      const st = progressTodos && progressTodos[d] ? String(progressTodos[d].status || '') : '';
+      return st !== 'completed';
+    });
+    const ready = remaining.length === 0;
+    msgData.ready = ready;
+    msgData.remainingDeps = remaining;
+
+    if (!agentIds.length) {
+      // 没有 agent 注册：先暂存，等 agent register(taskId=depTodoId) 后再投递
+      stashMessageByTaskId(depTodoId, { from: completedTodoId, to: depTodoId, type: AGENT_MESSAGE_TYPES.DEP_DONE, data: msgData });
+      return;
+    }
+
+    agentIds.forEach(function(agentId) {
+      enqueueAgentMessage({ from: completedTodoId, to: agentId, type: AGENT_MESSAGE_TYPES.DEP_DONE, data: msgData });
+    });
+
+    if (ready) {
+      try {
+        handleBusEvent({
+          type: AGENT_EVENT_TYPES.DEPENDENCY_READY,
+          taskId: depTodoId,
+          data: { todoId: depTodoId, completedDependency: completedTodoId, batchDir: batchDir },
+          timestamp: Date.now(),
+        });
+      } catch {
+        // ignore
+      }
+    }
+  });
+}
+
+/**
+ * 当 file-lock 产生冲突时，通知 requester 与 holder。
+ * @param {string} requesterAgentId
+ * @param {string} holderAgentId
+ * @param {string} filePath
+ * @param {Record<string, any>} extra
+ */
+function notifyLockConflict(requesterAgentId, holderAgentId, filePath, extra) {
+  const data = Object.assign({ file: filePath, requester: requesterAgentId, holder: holderAgentId }, extra || {});
+  enqueueAgentMessage({ from: 'file-lock', to: requesterAgentId, type: AGENT_MESSAGE_TYPES.CONFLICT, data: data });
+  enqueueAgentMessage({ from: 'file-lock', to: holderAgentId, type: AGENT_MESSAGE_TYPES.CONFLICT, data: data });
 }
 
 // 文件去重（debounce 3 秒）
@@ -1093,29 +1622,170 @@ var server = http.createServer(async function(req, res) {
 
   var url = new URL(req.url, 'http://localhost:' + PORT);
 
+  // ========= Agent 通信 API（additive，不影响现有 /event 等） =========
+  // POST /agent/register
+  if (req.method === 'POST' && url.pathname === '/agent/register') {
+    try {
+      const body = await readJsonBody(req);
+      const agentId = asNonEmptyString(body.agentId);
+      const taskId = asNonEmptyString(body.taskId);
+      const pid = body.pid != null ? Number(body.pid) : undefined;
+      if (!agentId) return send(400, { error: 'Missing agentId' });
+      if (!taskId) return send(400, { error: 'Missing taskId' });
+
+      const now = Date.now();
+      const prev = state.agents.get(agentId);
+      const agent = {
+        agentId: agentId,
+        taskId: taskId,
+        pid: Number.isFinite(pid) ? pid : (prev && prev.pid ? prev.pid : undefined),
+        status: (prev && prev.status) ? prev.status : AGENT_HEARTBEAT_STATUS.IDLE,
+        registeredAt: (prev && prev.registeredAt) ? prev.registeredAt : now,
+        lastHeartbeatAt: now,
+        offlineAt: null,
+      };
+      state.agents.set(agentId, agent);
+
+      // 将此前暂存的 taskId 消息投递给新注册 agent
+      const pending = state.pendingMessagesByTaskId.get(taskId);
+      if (Array.isArray(pending) && pending.length) {
+        pending.forEach(function(m) {
+          enqueueAgentMessage({ from: m.from || 'system', to: agentId, type: m.type || AGENT_MESSAGE_TYPES.DEP_DONE, data: m.data || {} });
+        });
+        state.pendingMessagesByTaskId.delete(taskId);
+      }
+
+      // 广播注册事件
+      await handleBusEvent({
+        type: AGENT_EVENT_TYPES.AGENT_REGISTERED,
+        taskId: taskId,
+        data: { agentId: agentId, taskId: taskId, pid: agent.pid },
+        timestamp: now,
+      });
+
+      // 尝试推送队列消息到 WS
+      tryPushAgentQueueToWs(agentId);
+
+      return send(200, { status: 'ok', agent: agent });
+    } catch (e) {
+      return send(400, { error: e.message });
+    }
+  }
+
+  // POST /agent/heartbeat
+  if (req.method === 'POST' && url.pathname === '/agent/heartbeat') {
+    try {
+      const body = await readJsonBody(req);
+      const agentId = asNonEmptyString(body.agentId);
+      const status = asNonEmptyString(body.status);
+      if (!agentId) return send(400, { error: 'Missing agentId' });
+      if (![AGENT_HEARTBEAT_STATUS.RUNNING, AGENT_HEARTBEAT_STATUS.IDLE, AGENT_HEARTBEAT_STATUS.WAITING].includes(status)) {
+        return send(400, { error: 'Invalid status' });
+      }
+      const now = Date.now();
+      const prev = state.agents.get(agentId);
+      if (!prev) {
+        // 允许未 register 的 heartbeat：创建最小记录（taskId 为空）
+        state.agents.set(agentId, {
+          agentId: agentId,
+          taskId: '',
+          pid: undefined,
+          status: status,
+          registeredAt: now,
+          lastHeartbeatAt: now,
+          offlineAt: null,
+        });
+      } else {
+        prev.status = status;
+        prev.lastHeartbeatAt = now;
+        prev.offlineAt = null;
+      }
+      return send(200, { status: 'ok', agentId: agentId, ts: now });
+    } catch (e) {
+      return send(400, { error: e.message });
+    }
+  }
+
+  // POST /agent/message
+  if (req.method === 'POST' && url.pathname === '/agent/message') {
+    try {
+      const body = await readJsonBody(req);
+      const from = asNonEmptyString(body.from);
+      const to = asNonEmptyString(body.to);
+      const type = asNonEmptyString(body.type);
+      const data = body.data != null ? body.data : {};
+      if (!from) return send(400, { error: 'Missing from' });
+      if (!to) return send(400, { error: 'Missing to' });
+      if (![AGENT_MESSAGE_TYPES.DEP_DONE, AGENT_MESSAGE_TYPES.CONFLICT, AGENT_MESSAGE_TYPES.HANDOFF].includes(type)) {
+        return send(400, { error: 'Invalid type' });
+      }
+      if (data != null && typeof data !== 'object') {
+        return send(400, { error: 'Invalid data (must be object)' });
+      }
+      const msg = enqueueAgentMessage({ from: from, to: to, type: type, data: data || {} });
+      return send(200, { status: 'ok', message: msg });
+    } catch (e) {
+      return send(400, { error: e.message });
+    }
+  }
+
+  // GET /agent/messages?agentId=xxx
+  if (req.method === 'GET' && url.pathname === '/agent/messages') {
+    const agentId = asNonEmptyString(url.searchParams.get('agentId'));
+    if (!agentId) return send(400, { error: 'Missing agentId' });
+    const messages = drainAgentMessages(agentId);
+    return send(200, { agentId: agentId, count: messages.length, messages: messages });
+  }
+
+  // GET /agent/status
+  if (req.method === 'GET' && url.pathname === '/agent/status') {
+    markOfflineAgents();
+    const now = Date.now();
+    const agents = [];
+    state.agents.forEach(function(a) {
+      if (!a) return;
+      const last = typeof a.lastHeartbeatAt === 'number' ? a.lastHeartbeatAt : 0;
+      const online = !a.offlineAt && (now - last) <= AGENT_HEARTBEAT_TIMEOUT_MS;
+      agents.push({
+        agentId: a.agentId,
+        taskId: a.taskId,
+        pid: a.pid,
+        status: a.status,
+        online: online,
+        registeredAt: a.registeredAt,
+        lastHeartbeatAt: a.lastHeartbeatAt,
+        offlineAt: a.offlineAt,
+      });
+    });
+    agents.sort(function(x, y) {
+      return String(x.agentId).localeCompare(String(y.agentId));
+    });
+    return send(200, {
+      now: now,
+      heartbeatTimeoutMs: AGENT_HEARTBEAT_TIMEOUT_MS,
+      agents: agents,
+    });
+  }
+
   // POST /event - 接收内部推送事件
   if (req.method === 'POST' && url.pathname === '/event') {
-    var body = '';
-    req.on('data', function(chunk) { body += chunk; });
-    req.on('end', async function() {
-      try {
-        var raw = JSON.parse(body);
+    try {
+      var raw = await readJsonBody(req);
 
-        // 兼容旧格式：不破坏已有 /event 调用方
-        if (isLegacyEvent(raw)) {
-          raw.timestamp = raw.timestamp || new Date().toISOString();
-          await handleEvent(raw);
-          return send(200, { status: 'ok', mode: 'legacy', event: raw });
-        }
-
-        // Event Bus 标准格式：{ type, taskId?, data?, timestamp? }
-        var busEvent = normalizeBusEvent(raw);
-        var result = await handleBusEvent(busEvent);
-        return send(200, { status: 'ok', mode: 'event-bus', event: busEvent, notified: result.notified });
-      } catch (e) {
-        send(400, { error: e.message });
+      // 兼容旧格式：不破坏已有 /event 调用方
+      if (isLegacyEvent(raw)) {
+        raw.timestamp = raw.timestamp || new Date().toISOString();
+        await handleEvent(raw);
+        return send(200, { status: 'ok', mode: 'legacy', event: raw });
       }
-    });
+
+      // Event Bus 标准格式：{ type, taskId?, data?, timestamp? }
+      var busEvent = normalizeBusEvent(raw);
+      var result = await handleBusEvent(busEvent);
+      return send(200, { status: 'ok', mode: 'event-bus', event: busEvent, notified: result.notified });
+    } catch (e) {
+      return send(400, { error: e.message });
+    }
     return;
   }
 
@@ -1389,6 +2059,16 @@ async function main() {
   setInterval(checkScreenSessions, 30000);
   console.log('[startup] Screen monitor started (30s interval)');
 
+  // Agent offline 检测 + 消息队列清理（additive）
+  setInterval(function() {
+    try {
+      markOfflineAgents();
+      pruneAgentMessageQueues();
+    } catch (e) {
+      console.error('[agent] maintenance error:', e && e.message ? e.message : e);
+    }
+  }, 60 * 1000);
+
   // 启动时检查 PROPOSED 任务
   if (scheduler) {
     console.log('[startup] Checking for PROPOSED tasks...');
@@ -1409,6 +2089,11 @@ async function main() {
     console.log('   POST /approve-proposal → 确认方案+case (L2-1)');
     console.log('   POST /reject-proposal  → 拒绝方案重新生成');
     console.log('   POST /approve-final    → 最终确认 (L2-4)\n');
+    console.log('   POST /agent/register   → Agent 注册');
+    console.log('   POST /agent/heartbeat  → Agent 心跳');
+    console.log('   POST /agent/message    → Agent 间消息');
+    console.log('   GET  /agent/messages   → 拉取 Agent 消息');
+    console.log('   GET  /agent/status     → 查询 Agent 状态列表\n');
     console.log('[watch] Monitoring: ' + TMP_DIR + '/task-done-*.json');
     console.log('[archive] Moving to: ' + ARCHIVE_DIR + '/\n');
     // 启动时进行一次任务同步

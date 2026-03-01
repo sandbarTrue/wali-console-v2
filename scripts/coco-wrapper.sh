@@ -88,17 +88,8 @@ DONEEOF
 
   log_info "回调文件已写入: $DONE_FILE (status=$status, ${duration}s)"
 
-  # 发送飞书通知（如果有 webhook）
-  if [[ -n "$WEBHOOK_URL" ]]; then
-    local emoji="✅"
-    [[ "$status" == "failed" ]] && emoji="❌"
-    curl -s -X POST "$WEBHOOK_URL" \
-      -H 'Content-Type: application/json' \
-      -d "{\"msg_type\":\"text\",\"content\":{\"text\":\"${emoji} Coco 任务完成: ${TASK_ID}\\n状态: ${status}\\n耗时: ${duration}s\\n模型: ${MODEL}\"}}" \
-      >/dev/null 2>&1 || true
-  fi
-
-  # 发送 Event Bus 事件
+  # 通知统一走 Event Bus（event-daemon 负责发飞书通知，避免重复）
+  # 不再直接发 webhook
   curl -s -X POST http://127.0.0.1:3850/event \
     -H 'Content-Type: application/json' \
     -d "{\"type\":\"coco.completed\",\"taskId\":\"${TASK_ID}\",\"data\":{\"status\":\"${status}\",\"duration\":${duration},\"model\":\"${MODEL}\"}}" \

@@ -66,6 +66,25 @@ EOF
     -d "$payload" >/dev/null 2>&1 || true
 }
 
+emit_agent_message() {
+  # 发送 Agent 间消息（若 event-daemon 支持 /agent/message）
+  # 用法: emit_agent_message <from> <to> <type> <data_json>
+  local from="$1"; shift
+  local to="$1"; shift
+  local msg_type="$1"; shift
+  local data_json="$1"; shift || true
+
+  local payload
+  payload=$(cat <<EOF
+{"from":"${from}","to":"${to}","type":"${msg_type}","data":${data_json}}
+EOF
+)
+
+  curl -sS -m 2 -X POST "http://127.0.0.1:3850/agent/message" \
+    -H "Content-Type: application/json" \
+    -d "$payload" >/dev/null 2>&1 || true
+}
+
 now_ts() { date +%s; }
 
 lock_path_for_file() {
@@ -140,6 +159,13 @@ cmd_acquire() {
     holder_exp=$(read_field "$lp" '.expires_at // 0')
     log_warn "文件已被锁定: $file"
     log_warn "  holder=$holder  expires_at=$holder_exp"
+
+    # additive：向 event-daemon 报告冲突（事件 + agent 消息），不影响原退出码
+    emit_event "conflict.detected" "$agent" "{\"file\":\"$file\",\"requester\":\"$agent\",\"holder\":\"$holder\",\"holder_expires_at\":$holder_exp,\"reason\":\"lock_held\"}"
+    if [[ -n "$holder" ]]; then
+      emit_agent_message "file-lock" "$agent" "conflict" "{\"file\":\"$file\",\"requester\":\"$agent\",\"holder\":\"$holder\",\"holder_expires_at\":$holder_exp,\"reason\":\"lock_held\"}"
+      emit_agent_message "file-lock" "$holder" "conflict" "{\"file\":\"$file\",\"requester\":\"$agent\",\"holder\":\"$holder\",\"holder_expires_at\":$holder_exp,\"reason\":\"lock_held\"}"
+    fi
     return 2
   fi
 
@@ -302,4 +328,3 @@ main() {
 }
 
 main "$@"
-
