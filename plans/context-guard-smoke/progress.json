@@ -1,0 +1,10 @@
+{
+  "completedSteps": [
+    "step-1"
+  ],
+  "currentStep": "step-1",
+  "nextStep": "step-2",
+  "project": "/root/.openclaw/workspace/wali-console",
+  "taskId": "context-guard-smoke",
+  "updatedAt": 1772346986583
+}

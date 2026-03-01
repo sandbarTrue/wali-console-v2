@@ -12,6 +12,7 @@ const navItems = [
   { href: '/tasks', label: '任务看板', icon: '📋' },
   { href: '/verify', label: '验证趋势', icon: '📈' },
   { href: '/models', label: '模型监控', icon: '🧠' },
+  { href: '/cost', label: '成本', icon: '💰' },
   { href: '/chat', label: '聊天', icon: '💬' },
   { href: '/skills', label: 'Skills', icon: '🧩' },
   { href: '/crons', label: 'Cron任务', icon: '⏰' },

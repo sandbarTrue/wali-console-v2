@@ -159,3 +159,27 @@ export type VerifySummary = {
   failed: number;
   avgScore: number;
 };
+
+export type BudgetRecord = {
+  timestamp: string;
+  model: string;
+  tokens: number;
+  step?: string;
+};
+
+export type BudgetTask = {
+  taskId: string;
+  budget: number;
+  used: number;
+  remaining: number;
+  status: 'ok' | 'warning' | 'exceeded';
+  model: string;
+  records: BudgetRecord[];
+};
+
+export type BudgetSummary = {
+  totalBudget: number;
+  totalUsed: number;
+  totalRemaining: number;
+  modelBreakdown: Record<string, number>;
+};
