@@ -1,33 +1,94 @@
 {
-  "engines": {
-    "priority_order": ["coco", "claude-code-sonnet", "claude-code-opus"],
-    "coco": { "enabled": true, "cost": "free" },
-    "claude-code-sonnet": { "enabled": true, "cost": "medium" },
-    "claude-code-opus": { "enabled": true, "cost": "high" }
-  },
-  "model_routing": {
-    "tiers": {
-      "tier1_heavy": { "models": ["gpt-5.2", "gpt-5.1"], "for": "架构设计、核心功能、复杂重构" },
-      "tier2_standard": { "models": ["deepseek-v3.2", "kimi-k2.5"], "for": "普通功能、bug fix、测试、评审" },
-      "tier3_multimodal": { "models": ["gemini-3-pro", "gemini-2.5-pro"], "for": "UI截图验证、设计稿、PDF" },
-      "tier4_experimental": { "models": ["seed-code-preview"], "for": "字节自研代码模型(待评测)" }
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "模型路由配置：根据任务类型自动选择最优模型",
+  "version": "1.0.0",
+  "defaultModel": "gpt-5.2",
+  "fallbackModel": "deepseek-v3.2",
+  "routing": {
+    "bugfix": {
+      "model": "deepseek-v3.2",
+      "reason": "Bug 修复任务优先使用 DeepSeek（性价比高）",
+      "maxCostUsd": 0.5
     },
-    "rules": [
-      { "task_type": "architecture", "model": "gpt-5.2" },
-      { "task_type": "feature", "model": "gpt-5.2" },
-      { "task_type": "refactor", "model": "gpt-5.2" },
-      { "task_type": "bugfix", "model": "deepseek-v3.2" },
-      { "task_type": "test", "model": "deepseek-v3.2" },
-      { "task_type": "review", "model": "deepseek-v3.2" },
-      { "task_type": "ui_verify", "model": "gemini-3-pro" },
-      { "task_type": "frontend_visual", "model": "gemini-3-pro" },
-      { "task_type": "design_to_code", "model": "gemini-3-pro" }
-    ]
+    "refactor": {
+      "model": "deepseek-v3.2",
+      "reason": "重构任务优先使用 DeepSeek",
+      "maxCostUsd": 1.0
+    },
+    "feature": {
+      "model": "gpt-5.2",
+      "reason": "新功能开发使用 GPT-5.2（能力强）",
+      "maxCostUsd": 2.0
+    },
+    "architecture": {
+      "model": "gpt-5.2",
+      "reason": "架构设计使用 GPT-5.2（需要深度思考）",
+      "maxCostUsd": 3.0
+    },
+    "docs": {
+      "model": "deepseek-v3.2",
+      "reason": "文档编写使用 DeepSeek（性价比高）",
+      "maxCostUsd": 0.3
+    },
+    "test": {
+      "model": "deepseek-v3.2",
+      "reason": "测试编写使用 DeepSeek",
+      "maxCostUsd": 0.5
+    },
+    "review": {
+      "model": "gpt-5.2",
+      "reason": "代码评审使用 GPT-5.2（需要全面分析）",
+      "maxCostUsd": 1.0
+    },
+    "debug": {
+      "model": "deepseek-v3.2",
+      "reason": "调试任务使用 DeepSeek",
+      "maxCostUsd": 0.5
+    },
+    "quick": {
+      "model": "deepseek-v3.2",
+      "reason": "快速任务使用 DeepSeek",
+      "maxCostUsd": 0.2
+    },
+    "complex": {
+      "model": "gpt-5.2",
+      "reason": "复杂任务使用 GPT-5.2",
+      "maxCostUsd": 5.0
+    }
   },
-  "subagent_models": {
-    "checklist-verifier": "deepseek-v3.2",
-    "test-generator": "deepseek-v3.2",
-    "code-reviewer": "deepseek-v3.2",
-    "ui-screenshot-verifier": "gemini-3-pro"
+  "models": {
+    "gpt-5.2": {
+      "provider": "ai-agent-proxy-responses",
+      "modelId": "gpt-5.2-codex-2026-01-14",
+      "costPerToken": 0,
+      "contextWindow": 200000,
+      "maxTokens": 100000,
+      "capabilities": ["reasoning", "code", "architecture", "planning"]
+    },
+    "deepseek-v3.2": {
+      "provider": "ai-agent-proxy-responses",
+      "modelId": "deepseek-v3.2",
+      "costPerToken": 0,
+      "contextWindow": 128000,
+      "maxTokens": 16000,
+      "capabilities": ["code", "debug", "refactor", "docs"]
+    },
+    "glm-5": {
+      "provider": "zhipu-anthropic",
+      "modelId": "glm-5",
+      "costPerToken": 0,
+      "contextWindow": 128000,
+      "maxTokens": 16000,
+      "capabilities": ["code", "chinese", "reasoning"]
+    }
+  },
+  "costLimits": {
+    "perTask": {
+      "low": 0.5,
+      "medium": 2.0,
+      "high": 5.0
+    },
+    "daily": 50.0,
+    "monthly": 500.0
   }
 }

@@ -1314,6 +1314,10 @@ async function handleEvent(event) {
     } else {
       cardFields.push('⚠️ **Conductor：** 未检测到使用');
     }
+    // 添加前端链接
+    if (event.task_id) {
+      cardFields.push('📊 **详情：** [查看任务详情](http://10.37.104.227:3000/dash/tasks/?task=' + event.task_id + ')');
+    }
     sendWebhookCard('✅ 任务完成: ' + displayName, 'green', cardFields);
     // 4. 唤醒 CEO — 已废弃，通知统一走 sendWebhookCard
     // 记录 Opus 执行开始（用于验收）

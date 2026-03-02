@@ -1,6 +1,6 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-  output: 'export',
+  // output: 'export' removed - it disables API routes
   basePath: '/dash',
   trailingSlash: true,
   images: {

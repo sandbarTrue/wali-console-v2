@@ -4,6 +4,11 @@
 #
 # 解决的问题: Coco 超时退出时回调代码不执行，导致任务完成无通知
 # 方案: 用 trap EXIT 确保不管怎么退出都写 task-done 文件
+#
+# 安全围栏 (P0-4):
+# - 禁止破坏性命令: git init / rm -rf .git / git remote remove
+# - 执行前 git stash 保存现场
+# - 执行前记录 .git/HEAD hash，执行后对比
 
 set -euo pipefail
 
@@ -163,6 +168,50 @@ main().catch(() => {});
 NODE
 }
 
+# === 安全围栏：保存 git 状态 ===
+save_git_state() {
+  local dir="$1"
+  [[ -d "$dir/.git" ]] || return 0
+  
+  # 记录 HEAD hash
+  GIT_HEAD_BEFORE=$(cd "$dir" && git rev-parse HEAD 2>/dev/null || echo "")
+  
+  # Stash 未提交的更改
+  if (cd "$dir" && git diff --quiet 2>/dev/null && git diff --cached --quiet 2>/dev/null); then
+    log_info "工作区干净，无需 stash"
+  else
+    log_info "保存未提交的更改到 stash..."
+    (cd "$dir" && git stash push -m "coco-auto-stash-$TASK_ID" 2>/dev/null) || log_warn "stash 失败（可能没有更改）"
+  fi
+}
+
+restore_git_state() {
+  local dir="$1"
+  [[ -d "$dir/.git" ]] || return 0
+  [[ -n "$GIT_HEAD_BEFORE" ]] || return 0
+  
+  local current_head
+  current_head=$(cd "$dir" && git rev-parse HEAD 2>/dev/null || echo "")
+  
+  if [[ "$current_head" != "$GIT_HEAD_BEFORE" ]]; then
+    log_warn "检测到 HEAD 变化: $GIT_HEAD_BEFORE → $current_head"
+    # 不自动恢复，只记录警告（可能是 Coco 正常的 commit）
+  fi
+}
+
+# === 安全围栏：禁止破坏性命令 ===
+SAFETY_RULES="
+⚠️ 安全规则（禁止执行）:
+- 禁止执行: git init
+- 禁止执行: rm -rf .git
+- 禁止执行: git remote remove
+- 禁止执行: git remote rm
+- 禁止执行: git push --force
+- 禁止执行: rm -rf / 
+- 禁止执行: rm -rf /*
+- 禁止删除 .git 目录下的任何文件
+"
+
 # === 核心: trap EXIT 确保回调必执行 ===
 cleanup() {
   local exit_code=$?
@@ -170,6 +219,9 @@ cleanup() {
   local duration=$((end_time - START_TIME))
   local status="done"
   [[ $exit_code -ne 0 ]] && status="failed"
+  
+  # 恢复 git 状态检查
+  restore_git_state "$PROJECT_DIR"
   
   # 写 task-done 文件
   cat > "$DONE_FILE" << DONEEOF
@@ -215,6 +267,21 @@ trap cleanup EXIT
 log_info "启动 Coco 任务: $TASK_ID"
 log_info "  模型: $MODEL | 超时: $TIMEOUT | 项目: $PROJECT_DIR"
 
+# 安全围栏：保存 git 状态
+save_git_state "$PROJECT_DIR"
+
 cd "$PROJECT_DIR"
-PROMPT=$(cat "$PROMPT_FILE")
-/root/.local/bin/coco -c "model.name=${MODEL}" --yolo -p --query-timeout "$TIMEOUT" "$PROMPT" > "$LOG_FILE" 2>&1
+
+# 构造带安全规则的 prompt
+PROMPT_CONTENT=$(cat "$PROMPT_FILE")
+SAFE_PROMPT="${SAFETY_RULES}
+
+---
+
+${PROMPT_CONTENT}"
+
+# 写入临时文件
+SAFE_PROMPT_FILE="/tmp/coco-safe-prompt-${TASK_ID}.txt"
+echo "$SAFE_PROMPT" > "$SAFE_PROMPT_FILE"
+
+/root/.local/bin/coco -c "model.name=${MODEL}" --yolo -p --query-timeout "$TIMEOUT" "$SAFE_PROMPT" > "$LOG_FILE" 2>&1
