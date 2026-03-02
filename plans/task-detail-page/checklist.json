@@ -1,0 +1,41 @@
+{
+  "taskId": "task-detail-page",
+  "createdAt": "2026-03-02T06:30:00Z",
+  "items": [
+    {
+      "id": "C1",
+      "type": "auto",
+      "description": "TypeScript 编译通过",
+      "command": "cd /root/.openclaw/workspace/wali-console && npx tsc --noEmit 2>&1 | tail -5",
+      "expectedOutput": ""
+    },
+    {
+      "id": "C2",
+      "type": "auto",
+      "description": "API /api/tasks/[id] 返回 JSON",
+      "command": "node -e \"const http = require('http'); http.get('http://localhost:3000/dash/api/tasks/task-detail-page', (res) => { let d=''; res.on('data',c=>d+=c); res.on('end',()=>{ const j=JSON.parse(d); console.log(j.id ? 'OK' : 'FAIL'); }); }).on('error', e=>console.log('ERR:'+e.message));\"",
+      "expectedOutput": "OK"
+    },
+    {
+      "id": "C3",
+      "type": "auto",
+      "description": "任务详情页面文件存在",
+      "command": "ls /root/.openclaw/workspace/wali-console/src/app/tasks/\\[id\\]/page.tsx",
+      "expectedOutput": "page.tsx"
+    },
+    {
+      "id": "C4",
+      "type": "auto",
+      "description": "任务列表页有跳转链接",
+      "command": "grep -c 'tasks/' /root/.openclaw/workspace/wali-console/src/app/tasks/page.tsx",
+      "expectedOutput": ""
+    },
+    {
+      "id": "C5",
+      "type": "screenshot",
+      "description": "任务详情页面截图验证",
+      "url": "http://localhost:3000/dash/tasks/task-detail-page",
+      "selector": "main"
+    }
+  ]
+}

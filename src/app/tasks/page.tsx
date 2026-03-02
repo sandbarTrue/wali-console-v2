@@ -237,6 +237,13 @@ function TaskCard({
       )}
       <div className="flex items-center gap-3 mt-2 text-[10px] text-[#484f58]">
         {task.source && <span>📎 {task.source}</span>}
+        <a
+          href={`/dash/tasks/${task.id}`}
+          onClick={(e) => e.stopPropagation()}
+          className="text-blue-400 hover:underline"
+        >
+          📄 详情
+        </a>
         {totalExecs > 0 && (
           <span className={successExecs === totalExecs ? 'text-green-400' : failedExecs > 0 ? 'text-red-400' : 'text-yellow-400'}>
             ⚡ {totalExecs} 次执行 ({successExecs} 成功{failedExecs > 0 ? ` / ${failedExecs} 失败` : ''}{skippedExecs > 0 ? ` · ${skippedExecs} 跳过` : ''})

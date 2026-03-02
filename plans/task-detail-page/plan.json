@@ -1,0 +1,29 @@
+{
+  "taskId": "task-detail-page",
+  "title": "任务详情页面",
+  "description": "给 wali-console 添加任务详情页面，支持通过 /dash/tasks/[id] 查看单个任务的完整信息",
+  "source": "周军",
+  "priority": "P0",
+  "createdAt": "2026-03-02T06:30:00Z",
+  "type": "feature",
+  "todos": [
+    {
+      "id": "T1",
+      "title": "创建 API route /api/tasks/[id]",
+      "description": "从 task-queue.json 读取单个任务详情，返回 JSON",
+      "deps": []
+    },
+    {
+      "id": "T2",
+      "title": "创建任务详情页面 /tasks/[id]/page.tsx",
+      "description": "展示任务基本信息、执行记录、验收报告、Proposal 内容",
+      "deps": ["T1"]
+    },
+    {
+      "id": "T3",
+      "title": "任务列表页添加跳转链接",
+      "description": "tasks/page.tsx 的任务卡片点击后跳转到详情页",
+      "deps": ["T2"]
+    }
+  ]
+}
