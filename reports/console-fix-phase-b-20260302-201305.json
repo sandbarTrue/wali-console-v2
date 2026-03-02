@@ -1,0 +1,81 @@
+{
+  "taskId": "console-fix-phase-b",
+  "timestamp": "2026-03-02T12:13:05Z",
+  "summary": {
+    "total": 13,
+    "passed": 9,
+    "failed": 0,
+    "skipped": 4
+  },
+  "results": [
+    {
+      "id": "C1",
+      "status": "passed",
+      "output": "OK"
+    },
+    {
+      "id": "C2",
+      "status": "passed",
+      "output": "OK"
+    },
+    {
+      "id": "C3",
+      "status": "passed",
+      "output": "OK"
+    },
+    {
+      "id": "C4",
+      "status": "passed",
+      "output": "OK"
+    },
+    {
+      "id": "C5",
+      "type": "screenshot",
+      "status": "skipped",
+      "reason": "type_not_supported"
+    },
+    {
+      "id": "C6",
+      "type": "screenshot",
+      "status": "skipped",
+      "reason": "type_not_supported"
+    },
+    {
+      "id": "C7",
+      "type": "screenshot",
+      "status": "skipped",
+      "reason": "type_not_supported"
+    },
+    {
+      "id": "C8",
+      "type": "screenshot",
+      "status": "skipped",
+      "reason": "type_not_supported"
+    },
+    {
+      "id": "C9",
+      "status": "passed",
+      "output": "OK: 64 tasks"
+    },
+    {
+      "id": "C10",
+      "status": "passed",
+      "output": "OK"
+    },
+    {
+      "id": "C11",
+      "status": "passed",
+      "output": "OK"
+    },
+    {
+      "id": "C12",
+      "status": "passed",
+      "output": "OK: 3 reports"
+    },
+    {
+      "id": "C13",
+      "status": "passed",
+      "output": "OK"
+    }
+  ]
+}

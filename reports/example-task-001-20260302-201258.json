@@ -1,0 +1,39 @@
+{
+  "taskId": "example-task-001",
+  "timestamp": "2026-03-02T12:12:57Z",
+  "summary": {
+    "total": 5,
+    "passed": 2,
+    "failed": 1,
+    "skipped": 2
+  },
+  "results": [
+    {
+      "id": "C1",
+      "status": "passed",
+      "output": ""
+    },
+    {
+      "id": "C2",
+      "status": "passed",
+      "output": "npm error Missing script: \"lint\"\nnpm error\nnpm error Did you mean this?\nnpm error   npm link # Symlink a package folder\nnpm error\nnpm error To see a list of scripts, run:\nnpm error   npm run\nnpm error A complete log of this run can be found in: /root/.npm/_logs/2026-03-02T12_12_57_334Z-debug-0.log"
+    },
+    {
+      "id": "C3",
+      "status": "failed",
+      "output": ""
+    },
+    {
+      "id": "C4",
+      "type": "screenshot",
+      "status": "skipped",
+      "reason": "type_not_supported"
+    },
+    {
+      "id": "C5",
+      "type": "review",
+      "status": "skipped",
+      "reason": "type_not_supported"
+    }
+  ]
+}

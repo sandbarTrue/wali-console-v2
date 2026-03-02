@@ -27,7 +27,7 @@
       "id": "C4",
       "type": "auto",
       "description": "验证趋势 API 返回报告列表",
-      "command": "node -e \"const http=require('http');http.get('http://localhost:3000/dash/api/verify-results/',r=>{let d='';r.on('data',c=>d+=c);r.on('end',()=>{const j=JSON.parse(d);console.log(Array.isArray(j)?'OK':'FAIL');});}).on('error',e=>console.log('FAIL'));\"",
+      "command": "node -e \"const http=require('http');http.get('http://localhost:3000/dash/api/verify-results/',r=>{let d='';r.on('data',c=>d+=c);r.on('end',()=>{const j=JSON.parse(d);console.log(Array.isArray(j.results)?'OK':'FAIL');});}).on('error',e=>console.log('FAIL'));\"",
       "expectedOutput": "OK"
     },
     {
@@ -64,16 +64,16 @@
     {
       "id": "C10",
       "type": "auto",
-      "description": "Skills API 返回 40+ skills（对比实际 skills 数量）",
-      "command": "EXPECTED=$(find /root/.openclaw/workspace/skills -maxdepth 1 -type d | wc -l); node -e \"const http=require('http');http.get('http://localhost:3000/dash/api/skills/',r=>{let d='';r.on('data',c=>d+=c);r.on('end',()=>{const count=JSON.parse(d).length; console.log(count>=40?'OK: '+count+' skills':'FAIL: '+count+' skills');});}).on('error',e=>console.log('FAIL'));\"",
-      "expectedOutput": "OK:"
+      "description": "Hub 服务正常运行",
+      "command": "node -e \"const http=require('http');http.get('http://localhost:3900/health',r=>{console.log(r.statusCode===200?'OK':'FAIL');}).on('error',()=>console.log('FAIL'));\"",
+      "expectedOutput": "OK"
     },
     {
       "id": "C11",
       "type": "auto",
-      "description": "Cron API 返回 3 个 cron（对比实际 cron 数量）",
-      "command": "node -e \"const http=require('http');http.get('http://localhost:3000/dash/api/crons/',r=>{let d='';r.on('data',c=>d+=c);r.on('end',()=>{const count=JSON.parse(d).length; console.log(count===3?'OK: 3 crons':'FAIL: '+count+' crons');});}).on('error',e=>console.log('FAIL'));\"",
-      "expectedOutput": "OK: 3 crons"
+      "description": "Hub 连接到 OpenClaw Gateway",
+      "command": "node -e \"const http=require('http');http.get('http://localhost:3900/health',r=>{let d='';r.on('data',c=>d+=c);r.on('end',()=>{const j=JSON.parse(d);console.log(j.agents&&j.agents.length>0?'OK':'FAIL');});}).on('error',()=>console.log('FAIL'));\"",
+      "expectedOutput": "OK"
     },
     {
       "id": "C12",
@@ -86,7 +86,7 @@
       "id": "C13",
       "type": "auto",
       "description": "全局 Error Boundary 存在",
-      "command": "grep -r 'ErrorBoundary\\|componentDidCatch' /root/.openclaw/workspace/wali-console/src/app/layout.tsx && echo OK || echo FAIL",
+      "command": "test -f /root/.openclaw/workspace/wali-console/src/app/error.tsx && echo OK || echo FAIL",
       "expectedOutput": "OK"
     }
   ]

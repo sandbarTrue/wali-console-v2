@@ -1,0 +1,81 @@
+{
+  "taskId": "console-fix-phase-b",
+  "timestamp": "2026-03-02T12:09:44Z",
+  "summary": {
+    "total": 13,
+    "passed": 5,
+    "failed": 4,
+    "skipped": 4
+  },
+  "results": [
+    {
+      "id": "C1",
+      "status": "passed",
+      "output": "OK"
+    },
+    {
+      "id": "C2",
+      "status": "passed",
+      "output": "OK"
+    },
+    {
+      "id": "C3",
+      "status": "passed",
+      "output": "OK"
+    },
+    {
+      "id": "C4",
+      "status": "failed",
+      "output": "FAIL"
+    },
+    {
+      "id": "C5",
+      "type": "screenshot",
+      "status": "skipped",
+      "reason": "type_not_supported"
+    },
+    {
+      "id": "C6",
+      "type": "screenshot",
+      "status": "skipped",
+      "reason": "type_not_supported"
+    },
+    {
+      "id": "C7",
+      "type": "screenshot",
+      "status": "skipped",
+      "reason": "type_not_supported"
+    },
+    {
+      "id": "C8",
+      "type": "screenshot",
+      "status": "skipped",
+      "reason": "type_not_supported"
+    },
+    {
+      "id": "C9",
+      "status": "passed",
+      "output": "OK: 64 tasks"
+    },
+    {
+      "id": "C10",
+      "status": "failed",
+      "output": "<anonymous_script>:1\n<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><link rel=\"stylesheet\" href=\"/dash/_next/static/css/app/layout.css?v=1772453382566\" data-precedence=\"next_static/css/app/layout.css\"/><link rel=\"preload\" as=\"script\" fetchPriority=\"low\" href=\"/dash/_next/static/chunks/webpack.js?v=1772453382566\"/><script src=\"/dash/_next/static/chunks/main-app.js?v=1772453382566\" async=\"\"></script><script src=\"/dash/_next/static/chunks/app-pages-internals.js\" async=\"\"></script><script src=\"/dash/_next/static/chunks/app/layout.js\" async=\"\"></script><script src=\"/dash/_next/static/chunks/app/error.js\" async=\"\"></script><meta name=\"robots\" content=\"noindex\"/><title>404: This page could not be found.</title><title>瓦力控制台 - 搞钱看板</title><meta name=\"description\" content=\"AI Agent 运营监控仪表盘\"/><script src=\"/dash/_next/static/chunks/polyfills.js\" noModule=\"\"></script></head><body class=\"flex min-h-screen\"><button class=\"fixed top-4 left-4 z-50 md:hidden bg-[#21262d] border border-[#30363d] rounded-lg p-2 text-xl\">☰</button><aside class=\"\n^\n\nSyntaxError: Unexpected token '<', \"<!DOCTYPE \"... is not valid JSON\n    at JSON.parse (<anonymous>)\n    at IncomingMessage.<anonymous> ([eval]:1:145)\n    at IncomingMessage.emit (node:events:530:35)\n    at endReadableNT (node:internal/streams/readable:1698:12)\n    at process.processTicksAndRejections (node:internal/process/task_queues:90:21)\n\nNode.js v22.14.0"
+    },
+    {
+      "id": "C11",
+      "status": "failed",
+      "output": "FAIL: 0 crons"
+    },
+    {
+      "id": "C12",
+      "status": "passed",
+      "output": "OK: 1 reports"
+    },
+    {
+      "id": "C13",
+      "status": "failed",
+      "output": "FAIL"
+    }
+  ]
+}
