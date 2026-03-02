@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Checklist Schema",
+  "description": "任务验收检查清单 JSON Schema",
+  "type": "object",
+  "required": ["taskId", "items"],
+  "properties": {
+    "taskId": {
+      "type": "string",
+      "description": "任务 ID"
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "创建时间"
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "type", "description"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "检查项 ID（如 C1, C2）"
+          },
+          "type": {
+            "type": "string",
+            "enum": ["auto", "screenshot", "review"],
+            "description": "检查类型：auto=自动命令，screenshot=截图验证，review=人工评审"
+          },
+          "description": {
+            "type": "string",
+            "description": "检查项描述"
+          },
+          "command": {
+            "type": "string",
+            "description": "auto 类型：要执行的命令"
+          },
+          "expectedOutput": {
+            "type": "string",
+            "description": "auto 类型：期望的输出（正则表达式）"
+          },
+          "url": {
+            "type": "string",
+            "description": "screenshot 类型：要截图的 URL"
+          },
+          "selector": {
+            "type": "string",
+            "description": "screenshot 类型：要截图的元素选择器"
+          },
+          "reviewer": {
+            "type": "string",
+            "description": "review 类型：评审人（open_id）"
+          },
+          "criteria": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "review 类型：评审标准"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["pending", "running", "passed", "failed", "skipped"],
+            "default": "pending",
+            "description": "执行状态"
+          },
+          "result": {
+            "type": "object",
+            "description": "执行结果"
+          }
+        }
+      }
+    }
+  }
+}

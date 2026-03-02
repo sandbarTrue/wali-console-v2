@@ -173,6 +173,9 @@ save_git_state() {
   local dir="$1"
   [[ -d "$dir/.git" ]] || return 0
   
+  # 清理旧标记
+  rm -f "$dir/.screen-normal-exit"
+  
   # 记录 HEAD hash
   GIT_HEAD_BEFORE=$(cd "$dir" && git rev-parse HEAD 2>/dev/null || echo "")
   
@@ -222,6 +225,12 @@ cleanup() {
   
   # 恢复 git 状态检查
   restore_git_state "$PROJECT_DIR"
+  
+  # 标记正常退出（供 screen-monitor 检查）
+  if [[ $exit_code -eq 0 ]]; then
+    touch "$PROJECT_DIR/.screen-normal-exit"
+    log_info "标记正常退出: .screen-normal-exit"
+  fi
   
   # 写 task-done 文件
   cat > "$DONE_FILE" << DONEEOF

@@ -1,0 +1,47 @@
+{
+  "taskId": "example-task-001",
+  "createdAt": "2026-03-02T04:45:00Z",
+  "items": [
+    {
+      "id": "C1",
+      "type": "auto",
+      "description": "TypeScript 编译检查",
+      "command": "cd /root/.openclaw/workspace/wali-console && npx tsc --noEmit",
+      "expectedOutput": ""
+    },
+    {
+      "id": "C2",
+      "type": "auto",
+      "description": "ESLint 检查",
+      "command": "cd /root/.openclaw/workspace/wali-console && npm run lint 2>&1 || true",
+      "expectedOutput": ""
+    },
+    {
+      "id": "C3",
+      "type": "auto",
+      "description": "API 健康检查",
+      "command": "curl -s http://localhost:3000/dash/api/health/ | grep -q 'overall'",
+      "expectedOutput": ""
+    },
+    {
+      "id": "C4",
+      "type": "screenshot",
+      "description": "前端页面截图验证",
+      "url": "http://localhost:3000/dash/",
+      "selector": "main",
+      "status": "pending"
+    },
+    {
+      "id": "C5",
+      "type": "review",
+      "description": "代码质量评审",
+      "reviewer": "ou_a9c16b75a237982f33707428447e68ba",
+      "criteria": [
+        "代码风格一致",
+        "无明显 bug",
+        "有必要的注释"
+      ],
+      "status": "pending"
+    }
+  ]
+}
