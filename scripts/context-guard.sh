@@ -877,6 +877,24 @@ main() {
       [[ -n "$project_dir" ]] || die "缺少参数: --project"
       cmd_status "$task_id" "$project_dir"
       ;;
+    auto-check)
+      # 供 batch-runner 每 3 步自动调用
+      local task_id="" project_dir=""
+      while [[ $# -gt 0 ]]; do
+        case "$1" in
+          --task-id) task_id="${2:-}"; shift 2 ;;
+          --project) project_dir="${2:-}"; shift 2 ;;
+          -h|--help) usage; return 0 ;;
+          *) die "未知参数: $1" ;;
+        esac
+      done
+      if [[ -z "$task_id" || -z "$project_dir" ]]; then
+        # 无参数时静默退出，不阻塞主流程
+        exit 0
+      fi
+      # 执行检查，但不输出详细信息（只记录日志）
+      cmd_status "$task_id" "$project_dir" > /dev/null 2>&1 || true
+      ;;
     hook)
       cmd_hook
       ;;

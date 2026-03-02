@@ -94,7 +94,8 @@ probe_http() {
   PROBE_ERROR=""
 
   local out
-  if ! out=$(curl -sS -m 5 -o /dev/null -w '%{http_code} %{time_total}' "$url" 2>/dev/null); then
+  # 绕过系统代理访问 localhost
+  if ! out=$(NO_PROXY='*' curl -sS -m 5 -o /dev/null -w '%{http_code} %{time_total}' "$url" 2>/dev/null); then
     PROBE_ERROR="curl_failed"
     return 1
   fi

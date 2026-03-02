@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # coco-wrapper.sh — 带可靠回调的 Coco 启动器
-# 用法: bash scripts/coco-wrapper.sh --task-id <id> --prompt-file <file> --project <dir> [--model gpt-5.2] [--timeout 15m]
+# 用法: bash scripts/coco-wrapper.sh --task-id <id> --prompt-file <file> --project <dir> [--model gpt-5.2] [--timeout 15m] [--engine coco|claude-code|auto]
 #
 # 解决的问题: Coco 超时退出时回调代码不执行，导致任务完成无通知
 # 方案: 用 trap EXIT 确保不管怎么退出都写 task-done 文件
@@ -9,6 +9,14 @@
 # - 禁止破坏性命令: git init / rm -rf .git / git remote remove
 # - 执行前 git stash 保存现场
 # - 执行前记录 .git/HEAD hash，执行后对比
+#
+# 多引擎支持 (B7):
+# - --engine coco (默认): 使用 Coco CLI
+# - --engine claude-code: 使用 Claude Code CLI
+# - --engine auto: 自动选择可用引擎
+#
+# 自动降级 (B7):
+# - 检测到模型超时后自动降级到 fallback 模型
 
 set -euo pipefail
 
@@ -23,7 +31,9 @@ TASK_ID=""
 PROMPT_FILE=""
 PROJECT_DIR=""
 MODEL="gpt-5.2"
+FALLBACK_MODEL="deepseek-v3.2"
 TIMEOUT="15m"
+ENGINE="coco"
 WEBHOOK_URL="${COCO_WEBHOOK:-https://open.larkoffice.com/open-apis/bot/v2/hook/4c1aafca-75c6-413e-94f5-5e917348ba12}"
 LOG_DIR="/tmp"
 
@@ -40,7 +50,9 @@ coco-wrapper.sh — 带可靠回调的 Coco 启动器
 
 可选:
   --model <name>       模型名 (默认: gpt-5.2)
+  --fallback <name>    降级模型 (默认: deepseek-v3.2)
   --timeout <duration> 超时 (默认: 15m)
+  --engine <name>      引擎: coco|claude-code|auto (默认: coco)
   --webhook <url>      飞书 webhook (完成后通知)
   -h, --help           帮助
 EOF
@@ -52,7 +64,9 @@ while [[ $# -gt 0 ]]; do
     --prompt-file) PROMPT_FILE="$2"; shift 2 ;;
     --project)   PROJECT_DIR="$2"; shift 2 ;;
     --model)     MODEL="$2"; shift 2 ;;
+    --fallback)  FALLBACK_MODEL="$2"; shift 2 ;;
     --timeout)   TIMEOUT="$2"; shift 2 ;;
+    --engine)    ENGINE="$2"; shift 2 ;;
     --webhook)   WEBHOOK_URL="$2"; shift 2 ;;
     -h|--help)   usage; exit 0 ;;
     *)           die "未知参数: $1" ;;
@@ -293,4 +307,72 @@ ${PROMPT_CONTENT}"
 SAFE_PROMPT_FILE="/tmp/coco-safe-prompt-${TASK_ID}.txt"
 echo "$SAFE_PROMPT" > "$SAFE_PROMPT_FILE"
 
-/root/.local/bin/coco -c "model.name=${MODEL}" --yolo -p --query-timeout "$TIMEOUT" "$SAFE_PROMPT" > "$LOG_FILE" 2>&1
+# === 引擎选择 ===
+run_with_engine() {
+  local engine="$1"
+  local model="$2"
+  
+  case "$engine" in
+    coco)
+      if command -v /root/.local/bin/coco &> /dev/null; then
+        /root/.local/bin/coco -c "model.name=${model}" --yolo -p --query-timeout "$TIMEOUT" "$SAFE_PROMPT"
+      else
+        log_error "Coco CLI 未安装"
+        return 1
+      fi
+      ;;
+    claude-code)
+      if command -v claude &> /dev/null; then
+        claude --model "$model" -p "$SAFE_PROMPT"
+      else
+        log_error "Claude Code CLI 未安装"
+        return 1
+      fi
+      ;;
+    auto)
+      # 优先 Coco，降级到 Claude Code
+      if command -v /root/.local/bin/coco &> /dev/null; then
+        log_info "使用 Coco 引擎"
+        /root/.local/bin/coco -c "model.name=${model}" --yolo -p --query-timeout "$TIMEOUT" "$SAFE_PROMPT"
+      elif command -v claude &> /dev/null; then
+        log_info "使用 Claude Code 引擎"
+        claude --model "$model" -p "$SAFE_PROMPT"
+      else
+        log_error "没有可用的引擎"
+        return 1
+      fi
+      ;;
+    *)
+      log_error "未知引擎: $engine"
+      return 1
+      ;;
+  esac
+}
+
+# === 执行（带自动降级）===
+EXECUTION_COUNT=0
+MAX_EXECUTIONS=2  # 最多尝试 2 次（主模型 + 降级模型）
+
+while [[ $EXECUTION_COUNT -lt $MAX_EXECUTIONS ]]; do
+  CURRENT_MODEL="$MODEL"
+  if [[ $EXECUTION_COUNT -eq 1 ]]; then
+    log_warn "主模型超时，降级到: $FALLBACK_MODEL"
+    CURRENT_MODEL="$FALLBACK_MODEL"
+  fi
+  
+  log_info "执行引擎: $ENGINE | 模型: $CURRENT_MODEL"
+  
+  if run_with_engine "$ENGINE" "$CURRENT_MODEL" > "$LOG_FILE" 2>&1; then
+    log_success "执行成功"
+    break
+  else
+    EXIT_CODE=$?
+    if [[ $EXECUTION_COUNT -eq 0 ]] && grep -q -i "timeout\|timed out" "$LOG_FILE" 2>/dev/null; then
+      log_warn "检测到超时，尝试降级..."
+      EXECUTION_COUNT=$((EXECUTION_COUNT + 1))
+      continue
+    fi
+    # 非超时错误或已降级，直接退出
+    break
+  fi
+done
