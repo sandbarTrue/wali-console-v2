@@ -1,0 +1,35 @@
+{
+  "taskId": "console-fix-phase-b",
+  "title": "瓦力控制台修复 Phase B",
+  "description": "补齐功能：验证报告集成、所有页面 HTTP API fallback、全局 Error Boundary、start.sh 完善",
+  "source": "周军",
+  "priority": "P1",
+  "createdAt": "2026-03-02T11:44:00Z",
+  "type": "bugfix",
+  "todos": [
+    {
+      "id": "B1",
+      "title": "start.sh 完善",
+      "description": "确保启动顺序：event-daemon → Hub → Next.js，添加健康检查",
+      "deps": []
+    },
+    {
+      "id": "B2",
+      "title": "验证报告集成",
+      "description": "verify-runner.sh 执行后写入 verify-reports/，验证趋势页面读取显示",
+      "deps": []
+    },
+    {
+      "id": "B3",
+      "title": "所有页面 HTTP API fallback",
+      "description": "Skills、Cron、Config、模型监控等页面，WebSocket 断开时 fallback 到 HTTP API",
+      "deps": []
+    },
+    {
+      "id": "B4",
+      "title": "全局 Error Boundary",
+      "description": "添加全局错误捕获，任何页面崩溃都显示友好提示而非白屏",
+      "deps": []
+    }
+  ]
+}

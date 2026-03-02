@@ -127,24 +127,37 @@ done <<< "$ITEMS"
 # 输出结果
 log_info "验证完成: $PASS_COUNT 通过, $FAIL_COUNT 失败, $SKIP_COUNT 跳过"
 
+# 生成 JSON 结果
+RESULT_JSON=$(jq -n \
+  --arg taskId "$TASK_ID" \
+  --argjson results "$RESULTS" \
+  --argjson passCount "$PASS_COUNT" \
+  --argjson failCount "$FAIL_COUNT" \
+  --argjson skipCount "$SKIP_COUNT" \
+  '{
+    taskId: $taskId,
+    timestamp: (now | todate),
+    summary: {
+      total: ($passCount + $failCount + $skipCount),
+      passed: $passCount,
+      failed: $failCount,
+      skipped: $skipCount
+    },
+    results: $results
+  }')
+
+# 写入 reports/ 目录（与 API 保持一致）
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPORTS_DIR="$(dirname "$SCRIPT_DIR")/reports"
+mkdir -p "$REPORTS_DIR"
+
+TIMESTAMP=$(date +%Y%m%d-%H%M%S)
+REPORT_FILE="$REPORTS_DIR/${TASK_ID}-${TIMESTAMP}.json"
+echo "$RESULT_JSON" > "$REPORT_FILE"
+log_success "验证报告已保存: $REPORT_FILE"
+
 if $OUTPUT_JSON; then
-  jq -n \
-    --arg taskId "$TASK_ID" \
-    --argjson results "$RESULTS" \
-    --argjson passCount "$PASS_COUNT" \
-    --argjson failCount "$FAIL_COUNT" \
-    --argjson skipCount "$SKIP_COUNT" \
-    '{
-      taskId: $taskId,
-      timestamp: (now | todate),
-      summary: {
-        total: ($passCount + $failCount + $skipCount),
-        passed: $passCount,
-        failed: $failCount,
-        skipped: $skipCount
-      },
-      results: $results
-    }'
+  echo "$RESULT_JSON"
 else
   echo ""
   echo "=== 验证结果 ==="
@@ -152,6 +165,7 @@ else
   echo "通过: $PASS_COUNT"
   echo "失败: $FAIL_COUNT"
   echo "跳过: $SKIP_COUNT"
+  echo "报告: $REPORT_FILE"
   echo ""
 
   if [[ $FAIL_COUNT -gt 0 ]]; then

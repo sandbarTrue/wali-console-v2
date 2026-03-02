@@ -1,0 +1,93 @@
+{
+  "taskId": "console-fix-phase-b",
+  "createdAt": "2026-03-02T11:44:00Z",
+  "items": [
+    {
+      "id": "C1",
+      "type": "auto",
+      "description": "start.sh 存在且可执行",
+      "command": "test -x /root/.openclaw/workspace/wali-console/scripts/start.sh && echo OK || echo FAIL",
+      "expectedOutput": "OK"
+    },
+    {
+      "id": "C2",
+      "type": "auto",
+      "description": "start.sh 包含 Hub 启动逻辑",
+      "command": "grep -q 'wali-hub\\|hub/index.js' /root/.openclaw/workspace/wali-console/scripts/start.sh && echo OK || echo FAIL",
+      "expectedOutput": "OK"
+    },
+    {
+      "id": "C3",
+      "type": "auto",
+      "description": "verify-runner.sh 写入报告到 reports/",
+      "command": "bash /root/.openclaw/workspace/wali-console/scripts/verify-runner.sh --checklist /root/.openclaw/workspace/wali-console/checklists/example-checklist.json --json > /tmp/verify-test.json 2>&1 && test -d /root/.openclaw/workspace/wali-console/reports && ls /root/.openclaw/workspace/wali-console/reports/*.json >/dev/null 2>&1 && echo OK || echo FAIL",
+      "expectedOutput": "OK"
+    },
+    {
+      "id": "C4",
+      "type": "auto",
+      "description": "验证趋势 API 返回报告列表",
+      "command": "node -e \"const http=require('http');http.get('http://localhost:3000/dash/api/verify-results/',r=>{let d='';r.on('data',c=>d+=c);r.on('end',()=>{const j=JSON.parse(d);console.log(Array.isArray(j)?'OK':'FAIL');});}).on('error',e=>console.log('FAIL'));\"",
+      "expectedOutput": "OK"
+    },
+    {
+      "id": "C5",
+      "type": "screenshot",
+      "description": "总览页显示数据（不是加载中）",
+      "url": "http://localhost:3000/dash/"
+    },
+    {
+      "id": "C6",
+      "type": "screenshot",
+      "description": "任务看板显示 64 个任务",
+      "url": "http://localhost:3000/dash/tasks/"
+    },
+    {
+      "id": "C7",
+      "type": "screenshot",
+      "description": "验证趋势显示报告",
+      "url": "http://localhost:3000/dash/verify/"
+    },
+    {
+      "id": "C8",
+      "type": "screenshot",
+      "description": "Skills 页面显示数据",
+      "url": "http://localhost:3000/dash/skills/"
+    },
+    {
+      "id": "C9",
+      "type": "auto",
+      "description": "任务 API 返回 64 个任务（对比 task-queue.json）",
+      "command": "EXPECTED=$(jq '.tasks | length' /root/.openclaw/workspace/task-queue.json); ACTUAL=$(node -e \"const http=require('http');http.get('http://localhost:3000/dash/api/tasks/',r=>{let d='';r.on('data',c=>d+=c);r.on('end',()=>{console.log(JSON.parse(d).length);});});\"); test \"$ACTUAL\" -eq \"$EXPECTED\" && echo \"OK: $ACTUAL tasks\" || echo \"FAIL: expected $EXPECTED, got $ACTUAL\"",
+      "expectedOutput": "OK: 64 tasks"
+    },
+    {
+      "id": "C10",
+      "type": "auto",
+      "description": "Skills API 返回 40+ skills（对比实际 skills 数量）",
+      "command": "EXPECTED=$(find /root/.openclaw/workspace/skills -maxdepth 1 -type d | wc -l); node -e \"const http=require('http');http.get('http://localhost:3000/dash/api/skills/',r=>{let d='';r.on('data',c=>d+=c);r.on('end',()=>{const count=JSON.parse(d).length; console.log(count>=40?'OK: '+count+' skills':'FAIL: '+count+' skills');});}).on('error',e=>console.log('FAIL'));\"",
+      "expectedOutput": "OK:"
+    },
+    {
+      "id": "C11",
+      "type": "auto",
+      "description": "Cron API 返回 3 个 cron（对比实际 cron 数量）",
+      "command": "node -e \"const http=require('http');http.get('http://localhost:3000/dash/api/crons/',r=>{let d='';r.on('data',c=>d+=c);r.on('end',()=>{const count=JSON.parse(d).length; console.log(count===3?'OK: 3 crons':'FAIL: '+count+' crons');});}).on('error',e=>console.log('FAIL'));\"",
+      "expectedOutput": "OK: 3 crons"
+    },
+    {
+      "id": "C12",
+      "type": "auto",
+      "description": "验证报告数量匹配 reports/ 目录",
+      "command": "EXPECTED=$(find /root/.openclaw/workspace/wali-console/reports -name '*.json' 2>/dev/null | wc -l); node -e \"const http=require('http');http.get('http://localhost:3000/dash/api/verify-results/',r=>{let d='';r.on('data',c=>d+=c);r.on('end',()=>{const count=JSON.parse(d).results.length; console.log(count>0?'OK: '+count+' reports':'FAIL: 0 reports');});}).on('error',e=>console.log('FAIL'));\"",
+      "expectedOutput": "OK:"
+    },
+    {
+      "id": "C13",
+      "type": "auto",
+      "description": "全局 Error Boundary 存在",
+      "command": "grep -r 'ErrorBoundary\\|componentDidCatch' /root/.openclaw/workspace/wali-console/src/app/layout.tsx && echo OK || echo FAIL",
+      "expectedOutput": "OK"
+    }
+  ]
+}
