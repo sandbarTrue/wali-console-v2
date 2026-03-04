@@ -208,8 +208,86 @@ function convertExecutionFormat(exec) {
   };
 }
 
+function inferWorkflowPhase(task) {
+  const status = mapTaskState(task.status || task.state);
+  const hasExec = Array.isArray(task.executions) && task.executions.length > 0;
+  const hasVerify = !!(task.verify_report || task.verify_result || task.screenshot_result);
+  const hasSolution = !!task.solution;
+  const hasProposal = !!task.proposal;
+
+  if (['done', 'completed', 'verified', 'notified'].includes(status)) return 'done';
+  if (hasVerify) return 'verified';
+  if (hasExec) return 'executed';
+  if (status === 'executing') return 'executing';
+  if (hasSolution) return 'solution';
+  if (status === 'proposed') return 'solution';
+  if (hasProposal || status === 'pending_approval') return 'proposal';
+  return 'created';
+}
+
+function scanVerifyReports(taskId) {
+  const vrDir = path.join('/root/.openclaw/workspace/wali-console', 'verify-reports');
+  const results = [];
+  try {
+    if (fs.existsSync(vrDir) && fs.statSync(vrDir).isDirectory()) {
+      for (const f of fs.readdirSync(vrDir)) {
+        if (f.includes(taskId) && f.endsWith('.md')) {
+          try {
+            const content = fs.readFileSync(path.join(vrDir, f), 'utf-8').substring(0, 3000);
+            results.push({ path: f, summary: content, result: 'REPORT', timestamp: new Date().toISOString() });
+          } catch { /* skip */ }
+        }
+      }
+    }
+  } catch { /* skip */ }
+  return results;
+}
+
+function readFileContent(filePath, maxLen) {
+  if (!filePath || typeof filePath !== 'string' || !filePath.endsWith('.md')) return null;
+  const bases = ['/root/.openclaw/workspace/wali-console', '/root/.openclaw/workspace'];
+  for (const base of bases) {
+    try {
+      const full = filePath.startsWith('/') ? filePath : path.join(base, filePath);
+      if (fs.existsSync(full)) return fs.readFileSync(full, 'utf-8').substring(0, maxLen || 5000);
+    } catch { /* skip */ }
+  }
+  return null;
+}
+
 function convertTaskFormat(task) {
   if (!task || typeof task !== 'object') return task;
+
+  // 自动推断 workflow_phase
+  const workflow_phase = task.workflow_phase || inferWorkflowPhase(task);
+
+  // 读取各阶段文档内容
+  const proposalContent = task.proposal && task.proposal.endsWith('.md') ? (() => {
+    try {
+      const fullPath = path.join('/root/.openclaw/workspace', task.proposal);
+      return fs.existsSync(fullPath) ? fs.readFileSync(fullPath, 'utf-8').substring(0, 5000) : null;
+    } catch { return null; }
+  })() : task.proposal;
+
+  const solutionContent = readFileContent(task.solution);
+  const testcaseContent = readFileContent(task.testcase);
+
+  // 聚合 verify_reports：task-queue.json 中的 + verify-reports/ 目录扫描
+  let verify_reports = [];
+  if (Array.isArray(task.verify_reports) && task.verify_reports.length > 0) {
+    verify_reports = task.verify_reports;
+  } else if (Array.isArray(task.verify_report)) {
+    verify_reports = task.verify_report;
+  } else if (typeof task.verify_report === 'string') {
+    const fp = task.verify_report.startsWith('/') ? task.verify_report : path.join('/root/.openclaw/workspace', task.verify_report);
+    const content = (() => { try { return fs.existsSync(fp) ? fs.readFileSync(fp, 'utf-8').substring(0, 3000) : task.verify_report; } catch { return task.verify_report; } })();
+    verify_reports = [{ result: task.verify_result?.pass ? 'PASS' : 'FAIL', summary: content, timestamp: task.finished_at || new Date().toISOString(), verify_result: task.verify_result || null }];
+  }
+  // 如果还是空，尝试扫描 verify-reports 目录
+  if (verify_reports.length === 0) {
+    verify_reports = scanVerifyReports(task.id);
+  }
+
   const out = {
     id: task.id,
     title: task.title || task.name,
@@ -217,21 +295,21 @@ function convertTaskFormat(task) {
     goal: task.goal || task.description,
     source: task.source,
     proposal: task.proposal,
-    // 如果 proposal 是文件路径，读取文件内容
-    proposalContent: task.proposal && task.proposal.endsWith('.md') ? (() => {
-      try {
-        const fullPath = path.join('/root/.openclaw/workspace', task.proposal);
-        return fs.existsSync(fullPath) ? fs.readFileSync(fullPath, 'utf-8').substring(0, 5000) : null;
-      } catch { return null; }
-    })() : task.proposal,
+    proposalContent,
+    solutionContent: solutionContent || undefined,
+    testcaseContent: testcaseContent || undefined,
     created_at: task.created_at,
     priority: task.priority,
+    workflow_phase,
     executionDetails: Array.isArray(task.executions) ? task.executions.map(convertExecutionFormat) : Array.isArray(task.executionDetails) ? task.executionDetails.map(convertExecutionFormat) : [],
-    verify_reports: Array.isArray(task.verify_reports) ? task.verify_reports
-      : Array.isArray(task.verify_report) ? task.verify_report
-      : typeof task.verify_report === 'string' ? [{ result: task.verify_result?.pass ? 'PASS' : 'FAIL', summary: (() => { try { const fp = task.verify_report.startsWith('/') ? task.verify_report : path.join('/root/.openclaw/workspace', task.verify_report); return fs.existsSync(fp) ? fs.readFileSync(fp, 'utf-8').substring(0, 3000) : task.verify_report; } catch { return task.verify_report; } })(), timestamp: task.finished_at || new Date().toISOString(), verify_result: task.verify_result || null }]
-      : typeof task.verify_reports === 'string' ? [{ result: task.verify_result?.pass ? 'PASS' : 'FAIL', summary: (() => { try { const fp = task.verify_reports.startsWith('/') ? task.verify_reports : path.join('/root/.openclaw/workspace', task.verify_reports); return fs.existsSync(fp) ? fs.readFileSync(fp, 'utf-8').substring(0, 3000) : task.verify_reports; } catch { return task.verify_reports; } })(), timestamp: task.finished_at || new Date().toISOString(), verify_result: task.verify_result || null }]
-      : [],
+    verify_reports,
+    // 飞书链接
+    feishuUrls: {
+      proposal: task.proposal_feishu_url || null,
+      solution: task.solution_feishu_url || null,
+      testcase: task.testcase_feishu_url || null,
+      verify: task.verify_feishu_url || null,
+    },
   };
   // 直接透传其他可能字段
   for (const k of Object.keys(task)) {

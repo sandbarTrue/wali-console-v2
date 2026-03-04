@@ -306,11 +306,23 @@ function WorkflowProgressBar({ task }: { task: any }) {
   // 有执行记录说明已通过审批进入执行阶段
   const hasExecuted = hasExecutions && allSuccess;
 
+  // 6步工作流，基于 workflow_phase
+  const phase = task.workflow_phase || 'created';
+  const phaseOrder = ['created', 'proposal', 'solution', 'testcase', 'executing', 'verified', 'done'];
+  const phaseIdx = phaseOrder.indexOf(phase === 'executed' ? 'verified' : phase);
+
   const stageConfig = [
-    { key: 'proposal', label: '提案', icon: '📝', doneIcon: '📝', done: hasProposal && !isPendingApproval, inProgress: isPendingApproval },
-    { key: 'execution', label: '执行', icon: '🔧', doneIcon: '🔧', done: hasExecuted || allSuccess, inProgress: hasExecutions && !allSuccess && !isPendingApproval },
-    { key: 'review', label: '验收', icon: '⬜', doneIcon: '✅', done: isDone, inProgress: isPendingFinal },
-  ];
+    { key: 'proposal', label: '提案', icon: '📝' },
+    { key: 'solution', label: '方案', icon: '📐' },
+    { key: 'testcase', label: '测试', icon: '🧪' },
+    { key: 'executing', label: '执行', icon: '⚙️' },
+    { key: 'verified', label: '验收', icon: '🔍' },
+    { key: 'done', label: '通知', icon: '📢' },
+  ].map((s, i) => ({
+    ...s,
+    done: i < phaseIdx,
+    inProgress: i === phaseIdx,
+  }));
 
   const getStyle = (done: boolean, inProgress: boolean) => {
     if (done) return { bg: 'bg-green-500', border: 'border-green-500', text: 'text-green-400' };
@@ -326,7 +338,7 @@ function WorkflowProgressBar({ task }: { task: any }) {
           <div key={stage.key} className="flex items-center flex-1">
             <div className="flex flex-col items-center">
               <div className={`w-8 h-8 rounded-full ${style.bg} flex items-center justify-center text-white text-sm`}>
-                {stage.done ? (stage.doneIcon || stage.icon) : stage.icon}
+                {stage.done ? '✅' : stage.icon}
               </div>
               <span className={`text-xs mt-1 ${style.text}`}>{stage.label}</span>
             </div>
@@ -828,6 +840,29 @@ export default function TasksPage() {
                   </div>
                 </div>
               </div>
+
+              {/* 飞书文档链接 */}
+              {selectedTask.feishuUrls && (Object.values(selectedTask.feishuUrls).some(Boolean)) && (
+                <div className="bg-[#0d1117] rounded-xl border border-[#30363d] p-3">
+                  <div className="text-xs text-[#6e7681] uppercase tracking-wider mb-2">📎 飞书文档</div>
+                  <div className="flex flex-wrap gap-3">
+                    {[
+                      { key: 'proposal', label: 'Proposal', icon: '📝' },
+                      { key: 'solution', label: 'Solution', icon: '📐' },
+                      { key: 'testcase', label: 'Test Case', icon: '🧪' },
+                      { key: 'verify', label: '验收报告', icon: '🔍' },
+                    ].map(({ key, label, icon }) => {
+                      const url = (selectedTask.feishuUrls as Record<string, string | null>)?.[key];
+                      return url ? (
+                        <a key={key} href={url} target="_blank" rel="noopener noreferrer"
+                          className="text-xs text-blue-400 hover:underline flex items-center gap-1">
+                          {icon} {label}
+                        </a>
+                      ) : null;
+                    })}
+                  </div>
+                </div>
+              )}
 
               {/* 提案摘要卡片 */}
               {selectedTask.proposal && (
