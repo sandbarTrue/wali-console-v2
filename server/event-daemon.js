@@ -163,6 +163,17 @@ function mapTaskState(state) {
   }
 }
 
+function mapExecutionState(state) {
+  if (!state) return '';
+  const s = state.toLowerCase();
+  // Map task-queue.json state values to frontend-expected status
+  if (s === 'completed' || s === 'done' || s === 'success') return 'success';
+  if (s === 'failed' || s === 'error') return 'failed';
+  if (s === 'running' || s === 'active' || s === 'executing') return 'running';
+  if (s === 'skipped') return 'skipped';
+  return s;
+}
+
 function convertExecutionFormat(exec) {
   if (!exec || typeof exec !== 'object') return exec;
   // Calculate duration from start/end times if duration_ms not provided
@@ -190,7 +201,7 @@ function convertExecutionFormat(exec) {
     executor: exec.executor,
     executor_icon: icon,
     model: exec.model,
-    status: (exec.status || '').toLowerCase(),
+    status: mapExecutionState(exec.status || exec.state),
     duration_ms: durationMs,
     cost_usd: exec.cost_usd != null ? exec.cost_usd : exec.cost,
     retry_of: exec.retry_of,
