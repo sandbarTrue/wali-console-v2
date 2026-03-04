@@ -184,6 +184,23 @@ function enrichTodosWithProgress(plan: PlanData | null, progress: ProgressData |
   }));
 }
 
+function readFileContent(filePath: string | undefined, maxLen = 10000): string | null {
+  if (!filePath || !filePath.endsWith('.md')) return null;
+  const bases = [
+    '/root/.openclaw/workspace/wali-console',
+    '/root/.openclaw/workspace',
+  ];
+  for (const base of bases) {
+    try {
+      const fullPath = filePath.startsWith('/') ? filePath : path.join(base, filePath);
+      if (fs.existsSync(fullPath)) {
+        return fs.readFileSync(fullPath, 'utf-8').substring(0, maxLen);
+      }
+    } catch { /* skip */ }
+  }
+  return null;
+}
+
 function readVerifyReport(reportPath: string): string | null {
   try {
     const fullPath = reportPath.startsWith('/')
@@ -213,8 +230,11 @@ export async function GET(
     return NextResponse.json({ error: 'task_not_found', taskId }, { status: 404 });
   }
 
-  // 丰富数据
+  // 丰富数据 — 读取各阶段文档
   const proposalContent = readProposalContent(task.proposal);
+  const solutionContent = readFileContent(task.solution as string | undefined);
+  const testcaseContent = readFileContent(task.testcase as string | undefined);
+  const cocoPrompt = readFileContent(task.coco_prompt as string | undefined, 20000);
   const plan = readPlanFile(taskId);
   const progress = readProgressFile(taskId);
   const vaultInfo = readVaultInfo(taskId);
@@ -243,16 +263,29 @@ export async function GET(
   const workflowPhase = computeWorkflowPhase(task, plan, verifyReports);
   const enrichedTodos = enrichTodosWithProgress(plan, progress);
 
+  // 飞书文档链接汇总
+  const feishuUrls = {
+    proposal: task.proposal_feishu_url || null,
+    solution: task.solution_feishu_url || null,
+    testcase: task.testcase_feishu_url || null,
+    verify: task.verify_feishu_url || null,
+    cocoPrompt: task.coco_prompt_feishu_url || null,
+  };
+
   return NextResponse.json({
     ...task,
     title: task.title || task.name,
     status: task.status || task.state,
     proposalContent,
+    solutionContent: solutionContent || undefined,
+    testcaseContent: testcaseContent || undefined,
+    cocoPrompt: cocoPrompt || undefined,
     plan: plan ? { ...plan, todos: enrichedTodos || plan.todos } : undefined,
     progress: progress || undefined,
     executions,
     verifyReports: verifyReports.length > 0 ? verifyReports : task.verify_reports,
     workflowPhase,
     vaultInfo: vaultInfo || undefined,
+    feishuUrls,
   });
 }

@@ -84,6 +84,30 @@ function stepStatusIcon(state: string): string {
   }
 }
 
+// ========== Phase helpers ==========
+function phaseLabel(phase: string): { text: string; cls: string } {
+  switch (phase) {
+    case 'proposal': return { text: '📝 提案', cls: 'bg-purple-500/15 text-purple-400 border-purple-500/30' };
+    case 'solution': return { text: '📐 方案', cls: 'bg-indigo-500/15 text-indigo-400 border-indigo-500/30' };
+    case 'testcase': return { text: '🧪 测试', cls: 'bg-cyan-500/15 text-cyan-400 border-cyan-500/30' };
+    case 'executing': return { text: '⚙️ 执行', cls: 'bg-yellow-500/15 text-yellow-400 border-yellow-500/30' };
+    case 'executed': return { text: '⚙️ 已执行', cls: 'bg-yellow-500/15 text-yellow-400 border-yellow-500/30' };
+    case 'verified': return { text: '🔍 已验收', cls: 'bg-blue-500/15 text-blue-400 border-blue-500/30' };
+    case 'done': return { text: '✅ 完成', cls: 'bg-green-500/15 text-green-400 border-green-500/30' };
+    case 'created': return { text: '📋 待提案', cls: 'bg-gray-500/15 text-gray-400 border-gray-500/30' };
+    default: return { text: phase || '未知', cls: 'bg-gray-500/15 text-gray-400 border-gray-500/30' };
+  }
+}
+
+const PHASE_FILTERS = [
+  { key: 'all', label: '全部' },
+  { key: 'created', label: '📋 待提案' },
+  { key: 'proposal', label: '📝 提案' },
+  { key: 'solution', label: '📐 方案' },
+  { key: 'executing', label: '⚙️ 执行' },
+  { key: 'done', label: '✅ 完成' },
+];
+
 // ========== Components ==========
 
 // L3 步骤列表组件
@@ -228,9 +252,15 @@ function TaskCard({
         <span className={`text-sm font-medium ${task.status === 'done' || task.status === 'notified' ? 'text-[#8b949e]' : 'text-white'}`}>
           {task.title}
         </span>
-        <span className={`text-[10px] px-1.5 py-0.5 rounded border ${st.bg} ${st.color}`}>
-          {st.text}
-        </span>
+        <div className="flex items-center gap-1.5">
+          {task.workflow_phase && (() => {
+            const pl = phaseLabel(task.workflow_phase);
+            return <span className={`text-[9px] px-1 py-0.5 rounded border ${pl.cls}`}>{pl.text}</span>;
+          })()}
+          <span className={`text-[10px] px-1.5 py-0.5 rounded border ${st.bg} ${st.color}`}>
+            {st.text}
+          </span>
+        </div>
       </div>
       {task.goal && (
         <p className="text-[11px] text-[#6e7681] mt-1 line-clamp-1">{task.goal}</p>
@@ -661,6 +691,7 @@ export default function TasksPage() {
   const { connected } = useConsole();
   const agentState = useAgentState('main');
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+  const [phaseFilter, setPhaseFilter] = useState<string>('all');
 
   const tasks: any[] = (agentState?.tasks as any[]) || [];
 
@@ -698,6 +729,22 @@ export default function TasksPage() {
 
         {/* 左栏：L1 任务列表 */}
         <div className="lg:col-span-4 space-y-2">
+          {/* Phase Filter Tabs */}
+          <div className="flex flex-wrap gap-1 mb-3">
+            {PHASE_FILTERS.map(f => (
+              <button
+                key={f.key}
+                onClick={() => setPhaseFilter(f.key)}
+                className={`text-[10px] px-2 py-1 rounded border transition-colors ${
+                  phaseFilter === f.key
+                    ? 'bg-blue-500/20 border-blue-500/50 text-blue-400'
+                    : 'bg-[#161b22] border-[#30363d] text-[#8b949e] hover:text-white'
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
           <div className="text-xs text-[#8b949e] uppercase tracking-wider mb-3 font-medium">业务任务 (L1)</div>
           {(() => {
             // 任务排序：进行中 > 待审批 > 验收失败 > 已完成 > 已终止
@@ -710,7 +757,13 @@ export default function TasksPage() {
               'cancelled': 5, 'terminated': 5,
               'blocked': 2, 'paused': 2,
             };
-            const sorted = [...tasks].sort((a, b) => {
+            const filtered = phaseFilter === 'all' ? tasks : tasks.filter(t => {
+              const p = t.workflow_phase || 'created';
+              if (phaseFilter === 'executing') return p === 'executing' || p === 'executed';
+              if (phaseFilter === 'done') return p === 'done' || p === 'verified';
+              return p === phaseFilter;
+            });
+            const sorted = [...filtered].sort((a, b) => {
               const pa = statusPriority[a.status] ?? 99;
               const pb = statusPriority[b.status] ?? 99;
               if (pa !== pb) return pa - pb;
