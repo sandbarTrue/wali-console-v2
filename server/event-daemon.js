@@ -204,6 +204,7 @@ function convertExecutionFormat(exec) {
     status: mapExecutionState(exec.status || exec.state),
     duration_ms: durationMs,
     cost_usd: exec.cost_usd != null ? exec.cost_usd : exec.cost,
+    token_count: exec.token_count != null ? exec.token_count : null,
     retry_of: exec.retry_of,
     verify_result: exec.verify_result,
     steps: Array.isArray(exec.steps) ? exec.steps : [],
@@ -214,7 +215,7 @@ function convertExecutionFormat(exec) {
     lines_removed: exec.lines_removed,
     prompt: exec.prompt || null,
     started_at: exec.started_at || exec.start_time || null,
-    finished_at: exec.finished_at || exec.end_time || null,
+    finished_at: exec.finished_at || exec.ended_at || exec.end_time || null,
     type: exec.type || null,
   };
 }
