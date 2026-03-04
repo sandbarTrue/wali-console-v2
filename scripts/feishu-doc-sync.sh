@@ -1,148 +1,98 @@
 #!/usr/bin/env bash
-# feishu-doc-sync.sh — 同步本地 Markdown 到飞书文档
-# 用法: bash scripts/feishu-doc-sync.sh --file <file.md> --type <solution|plan|report> [--task-id <id>]
+# feishu-doc-sync.sh — 全自动同步本地 md 到飞书文档 + 回填 URL
 #
-# 功能：
-# 1. 如果没有 --doc-id，则创建新文档
-# 2. 如果有 --doc-id，则更新现有文档
-# 3. 返回飞书文档 URL
+# 用法: bash scripts/feishu-doc-sync.sh <task_id> <stage> <file_path> [owner_open_id]
+#   stage: proposal | solution | testcase | verify | prompt
+#   owner_open_id: 可选，飞书文档 owner；不传则 lark_manager 默认转给 USER.md 配置的用户
+#
+# 例: bash scripts/feishu-doc-sync.sh health-check-0301 proposal proposals/health-check-0301.md ou_xxx
 
 set -euo pipefail
 
-RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; BLUE='\033[0;34m'; NC='\033[0m'
-log_info()    { echo -e "${BLUE}[INFO]${NC}   $*"; }
-log_success() { echo -e "${GREEN}[SUCCESS]${NC} $*"; }
-log_warn()    { echo -e "${YELLOW}[WARN]${NC}  $*"; }
-log_error()   { echo -e "${RED}[ERROR]${NC}  $*" >&2; }
+TASK_ID="${1:?Usage: feishu-doc-sync.sh <task_id> <stage> <file_path> [owner_open_id]}"
+STAGE="${2:?Missing stage: proposal|solution|testcase|verify|prompt}"
+FILE_PATH="${3:?Missing file path}"
+OWNER_OPEN_ID="${4:-}"
 
-FILE=""
-DOC_TYPE=""
-TASK_ID=""
-DOC_ID=""
-FEISHU_APP_ID="${FEISHU_APP_ID:-cli_a3107947517f500e}"
-FEISHU_APP_SECRET="${FEISHU_APP_SECRET:-}"
+WORKSPACE="/root/.openclaw/workspace"
+WALI_DIR="${WORKSPACE}/wali-console"
+LARK_MANAGER="${WORKSPACE}/skills/lark-manager/scripts/lark_manager.js"
+TASK_QUEUE="${WORKSPACE}/task-queue.json"
 
-usage() {
-  cat <<EOF
-feishu-doc-sync.sh — 同步本地 Markdown 到飞书文档
-
-用法: bash scripts/feishu-doc-sync.sh --file <file.md> --type <type> [选项]
-
-必选:
-  --file <file>        本地 Markdown 文件路径
-  --type <type>        文档类型: solution|plan|report
-
-可选:
-  --task-id <id>       任务 ID（用于标题）
-  --doc-id <id>        飞书文档 ID（更新现有文档）
-  -h, --help           帮助
-EOF
-}
-
-while [[ $# -gt 0 ]]; do
-  case "$1" in
-    --file)     FILE="$2"; shift 2 ;;
-    --type)     DOC_TYPE="$2"; shift 2 ;;
-    --task-id)  TASK_ID="$2"; shift 2 ;;
-    --doc-id)   DOC_ID="$2"; shift 2 ;;
-    -h|--help)  usage; exit 0 ;;
-    *)          log_error "未知参数: $1"; exit 1 ;;
-  esac
-done
-
-[[ -n "$FILE" ]]       || { log_error "缺少 --file"; exit 1; }
-[[ -f "$FILE" ]]       || { log_error "文件不存在: $FILE"; exit 1; }
-[[ -n "$DOC_TYPE" ]]   || { log_error "缺少 --type"; exit 1; }
-[[ -n "$FEISHU_APP_SECRET" ]] || { log_error "缺少 FEISHU_APP_SECRET"; exit 1; }
-
-# 类型映射到标题前缀
-case "$DOC_TYPE" in
-  solution) TYPE_LABEL="方案" ;;
-  plan)     TYPE_LABEL="计划" ;;
-  report)   TYPE_LABEL="报告" ;;
-  *)        TYPE_LABEL="$DOC_TYPE" ;;
-esac
-
-# 获取飞书 token
-get_tenant_token() {
-  curl -s -X POST "https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal" \
-    -H "Content-Type: application/json" \
-    -d "{\"app_id\":\"$FEISHU_APP_ID\",\"app_secret\":\"$FEISHU_APP_SECRET\"}" | \
-    jq -r '.tenant_access_token // empty'
-}
-
-# 创建飞书文档
-create_doc() {
-  local title="$1"
-  local token="$2"
-
-  local response
-  response=$(curl -s -X POST "https://open.feishu.cn/open-apis/docx/v1/documents" \
-    -H "Authorization: Bearer $token" \
-    -H "Content-Type: application/json" \
-    -d "{\"title\":\"$title\"}")
-
-  echo "$response" | jq -r '.data.document.document_id // empty'
-}
-
-# 使用 lark-manager 写入内容
-write_content() {
-  local doc_id="$1"
-  local file="$2"
-
-  local lark_manager="/root/.openclaw/workspace/skills/lark-manager/scripts/lark_manager.js"
-
-  if [[ -f "$lark_manager" ]]; then
-    node "$lark_manager" edit --doc "$doc_id" --file "$file"
-  else
-    log_warn "lark-manager 不存在，跳过内容写入"
-    return 1
+# 解析文件路径
+if [[ ! "$FILE_PATH" = /* ]]; then
+  # 相对路径：先找 wali-console 下，再找 workspace 下
+  if [[ -f "${WALI_DIR}/${FILE_PATH}" ]]; then
+    FILE_PATH="${WALI_DIR}/${FILE_PATH}"
+  elif [[ -f "${WORKSPACE}/${FILE_PATH}" ]]; then
+    FILE_PATH="${WORKSPACE}/${FILE_PATH}"
   fi
-}
-
-# === 主流程 ===
-log_info "同步文档到飞书: $FILE"
-log_info "  类型: $DOC_TYPE | 任务: ${TASK_ID:-N/A}"
-
-# 获取 token
-TOKEN=$(get_tenant_token)
-[[ -z "$TOKEN" ]] && { log_error "获取飞书 token 失败"; exit 1; }
-
-# 生成标题
-BASENAME=$(basename "$FILE" .md)
-TITLE="${TYPE_LABEL}: ${TASK_ID:-$BASENAME}"
-
-# 创建或获取文档
-if [[ -z "$DOC_ID" ]]; then
-  log_info "创建新文档..."
-  DOC_ID=$(create_doc "$TITLE" "$TOKEN")
-  [[ -z "$DOC_ID" ]] && { log_error "创建文档失败"; exit 1; }
-  log_success "文档已创建: $DOC_ID"
-else
-  log_info "使用现有文档: $DOC_ID"
 fi
 
-# 写入内容
-log_info "写入内容..."
-if write_content "$DOC_ID" "$FILE"; then
-  log_success "内容已写入"
-else
-  log_warn "内容写入失败，请手动编辑"
+if [[ ! -f "$FILE_PATH" ]]; then
+  echo "[feishu-doc-sync] ⚠️ 文件不存在: ${FILE_PATH}，跳过同步"
+  exit 0
 fi
 
-# 输出结果
-DOC_URL="https://bytedance.sg.larkoffice.com/docx/$DOC_ID"
-log_success "飞书文档: $DOC_URL"
+# 阶段名映射
+declare -A STAGE_LABEL=(
+  [proposal]="Proposal"
+  [solution]="Solution（解决方案）"
+  [testcase]="Test Case（测试用例）"
+  [verify]="验收报告"
+  [prompt]="Coco Prompt"
+)
 
-# 输出 JSON（供其他脚本使用）
-jq -n \
-  --arg docId "$DOC_ID" \
-  --arg docUrl "$DOC_URL" \
-  --arg docType "$DOC_TYPE" \
-  --arg taskId "$TASK_ID" \
-  '{
-    docId: $docId,
-    docUrl: $docUrl,
-    docType: $docType,
-    taskId: $taskId
-  }'
+# task-queue.json 字段映射
+declare -A STAGE_FIELD=(
+  [proposal]="proposal_feishu_url"
+  [solution]="solution_feishu_url"
+  [testcase]="testcase_feishu_url"
+  [verify]="verify_feishu_url"
+  [prompt]="coco_prompt_feishu_url"
+)
+
+LABEL="${STAGE_LABEL[$STAGE]:-$STAGE}"
+FIELD="${STAGE_FIELD[$STAGE]:-${STAGE}_feishu_url}"
+
+# 读取任务标题
+TASK_TITLE=$(python3 -c "
+import json
+with open('${TASK_QUEUE}') as f:
+    d = json.load(f)
+for t in d.get('tasks', []):
+    if t.get('id') == '${TASK_ID}':
+        print(t.get('title', t.get('name', '${TASK_ID}')))
+        break
+" 2>/dev/null || echo "$TASK_ID")
+
+DOC_TITLE="[PEVN] ${TASK_TITLE} — ${LABEL}"
+
+echo "[feishu-doc-sync] 📄 创建飞书文档: ${DOC_TITLE}"
+echo "[feishu-doc-sync] 📁 源文件: ${FILE_PATH}"
+
+# 构建 lark_manager 命令
+CMD="node ${LARK_MANAGER} create --title \"${DOC_TITLE}\" --file \"${FILE_PATH}\""
+if [[ -n "$OWNER_OPEN_ID" ]]; then
+  CMD="${CMD} --user ${OWNER_OPEN_ID}"
+  echo "[feishu-doc-sync] 👤 Owner: ${OWNER_OPEN_ID}"
+fi
+
+# 执行
+RESULT=$(eval "$CMD" 2>&1)
+echo "$RESULT"
+
+# 提取 URL
+DOC_URL=$(echo "$RESULT" | grep -oP 'https://[^\s]+' | head -1)
+
+if [[ -z "$DOC_URL" ]]; then
+  echo "[feishu-doc-sync] ❌ 未能提取飞书文档 URL"
+  exit 1
+fi
+
+echo "[feishu-doc-sync] 🔗 URL: ${DOC_URL}"
+
+# 回填到 task-queue.json
+python3 "${WALI_DIR}/scripts/update-feishu-url.py" "$TASK_ID" "$FIELD" "$DOC_URL"
+
+echo "[feishu-doc-sync] ✅ 同步完成: ${TASK_ID}.${FIELD} = ${DOC_URL}"
